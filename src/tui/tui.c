@@ -1,10 +1,16 @@
 /* tui - curses in, core events out, the core's grid drawn back. */
+#include <errno.h>
 #include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <curses.h>
+
+#ifndef _WIN32
+#  include <fcntl.h>
+#  include <unistd.h>
+#endif
 
 #include "app.h"
 #include "guard.h"
@@ -21,6 +27,7 @@
 #  define MARKS_SKIPPED 0
 #endif
 
+static b8 keys_from_terminal(char* err, usz errlen);
 static void init_colors(void);
 static b8 translate(i32 kind, wint_t ch, u32* key);
 static b8 translate_mouse(app_event* ev);
@@ -62,6 +69,12 @@ i32 tui_run(const app_opts* opts) {
   a = app_new(opts, err, sizeof(err));
   if (!a) {
     fprintf(stderr, "livejq: %s\n", err);
+    return 1;
+  }
+
+  if (strcmp(opts->path, "-") == 0 && !keys_from_terminal(err, sizeof(err))) {
+    fprintf(stderr, "livejq: %s\n", err);
+    app_free(a);
     return 1;
   }
 
@@ -112,6 +125,29 @@ i32 tui_run(const app_opts* opts) {
   grid_free(g);
   app_free(a);
   return 0;
+}
+
+/* stdin held the input, so the terminal takes its place for the keys, where
+ * curses and the guard look for them. its end was reached, which stdin would
+ * go on reporting. the windows console reads keys from CONIN$ already. */
+static b8 keys_from_terminal(char* err, usz errlen) {
+#ifdef _WIN32
+  (void)err;
+  (void)errlen;
+  return 1;
+#else
+  i32 tty = open("/dev/tty", O_RDONLY);
+
+  if (tty < 0 || dup2(tty, STDIN_FILENO) < 0) {
+    snprintf(err, errlen, "/dev/tty: %s", strerror(errno));
+    if (tty >= 0) close(tty);
+    return 0;
+  }
+
+  close(tty);
+  clearerr(stdin);
+  return 1;
+#endif
 }
 
 /* the values keep jq's colors from the terminal's own palette: gray null,

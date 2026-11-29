@@ -21,7 +21,7 @@ const char cli_usage[] =
   "usage: livejq [options] <file>\n"
   "       livejq [options] --latest PATTERN <folder>\n"
   "\n"
-  "Runs a jq query live over a JSON file.\n"
+  "Runs a jq query live over a JSON file, or over stdin when the file is -.\n"
   "\n"
   "options:\n"
   "  -q, --query TEXT         start with this query instead of .\n"
@@ -81,6 +81,11 @@ cli_action cli_parse(i32 argc, char** argv, cli_opts* opts, char* err, usz errle
 
   if (!opts->app.path) {
     snprintf(err, errlen, opts->app.latest ? "no folder given" : "no file given");
+    return drop_args(opts, CLI_USAGE);
+  }
+
+  if (strcmp(opts->app.path, "-") == 0 && (opts->app.latest || opts->app.watch_ms)) {
+    snprintf(err, errlen, "%s cannot follow stdin", opts->app.latest ? "--latest" : "--watch");
     return drop_args(opts, CLI_USAGE);
   }
 

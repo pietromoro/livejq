@@ -37,6 +37,7 @@ static void test_changed_only_when_shown(void);
 static void test_cancel_on_edit(void);
 static void test_invalid_json_opens(void);
 static void test_missing_file(void);
+static void test_stdin(void);
 
 static grid* screen;
 
@@ -358,6 +359,23 @@ static void test_missing_file(void) {
   CHECK(strstr(err, "tests/data/nope.json: ") == err);
 }
 
+/* the file stands in for a pipe. */
+static void test_stdin(void) {
+  if (!freopen("tests/data/sample.json", "rb", stdin)) {
+    FAIL("cannot reopen stdin");
+    return;
+  }
+
+  app* a = open_app("-", "keys", 0, 0, jv_invalid(), 0);
+  if (!a) return;
+
+  ASSERT_STREQ(row(a, 0), "\xe2\x96\xbe #0 [2]");
+  ASSERT_STREQ(row(a, 4), "    0: \"second\"");
+  CHECK(strstr(line(a, H - 2), "stdin  #0 .   ") != NULL);
+  CHECK(strstr(line(a, H - 2), " mod ") == NULL);
+  app_free(a);
+}
+
 #define TESTS(f)                                \
    f(test_multi_document)                       \
    f(test_raw_lines)                            \
@@ -373,7 +391,8 @@ static void test_missing_file(void) {
    f(test_changed_only_when_shown)              \
    f(test_cancel_on_edit)                       \
    f(test_invalid_json_opens)                   \
-   f(test_missing_file)
+   f(test_missing_file)                         \
+   f(test_stdin)
 
 #define TEST_HELPER_MAIN
 

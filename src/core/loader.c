@@ -5,6 +5,11 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#ifdef _WIN32
+#  include <fcntl.h>
+#  include <io.h>
+#endif
+
 #include "loader.h"
 
 /* jq counts bytes in an int: the parser takes the file in chunks, and a
@@ -14,6 +19,8 @@
 
 static void stamp_of(const struct stat* st, file_stamp* out);
 static char* read_all(const char* path, usz* len);
+static char* read_stdin(file_stamp* stamp, usz* len);
+static char* read_stream(FILE* f, usz* len);
 static load_result parse_json(const char* buf, usz len, b8 slurp);
 static load_result split_lines(const char* buf, usz len, b8 slurp);
 
@@ -37,10 +44,14 @@ b8 load_file(
   const char* path, b8 raw, b8 slurp, load_result* out, file_stamp* stamp, char* err, usz errlen
 ) {
   usz len;
-  char* buf;
+  b8 piped = strcmp(path, "-") == 0;
+  char* buf = NULL;
 
-  if (!file_stat(path, stamp) || !(buf = read_all(path, &len))) {
-    snprintf(err, errlen, "%s: %s", path, strerror(errno));
+  if (piped) buf = read_stdin(stamp, &len);
+  else if (file_stat(path, stamp)) buf = read_all(path, &len);
+
+  if (!buf) {
+    snprintf(err, errlen, "%s: %s", piped ? "stdin" : path, strerror(errno));
     return 0;
   }
 
@@ -74,11 +85,33 @@ static void stamp_of(const struct stat* st, file_stamp* out) {
 
 static char* read_all(const char* path, usz* len) {
   FILE* f = fopen(path, "rb");
+
+  if (!f) return NULL;
+
+  char* buf = read_stream(f, len);
+  i32 saved = errno;
+
+  fclose(f);
+  errno = saved;
+  return buf;
+}
+
+/* stdin has no stamp: it is read once, to its end. */
+static char* read_stdin(file_stamp* stamp, usz* len) {
+  stamp->size = 0;
+  stamp->mtime_ns = 0;
+
+#ifdef _WIN32
+  _setmode(_fileno(stdin), _O_BINARY);
+#endif
+
+  return read_stream(stdin, len);
+}
+
+static char* read_stream(FILE* f, usz* len) {
   char* buf = NULL;
   usz cap = 0;
   usz n = 0;
-
-  if (!f) return NULL;
 
   for (;;) {
     usz got;
@@ -89,7 +122,6 @@ static char* read_all(const char* path, usz* len) {
       char* grown = realloc(buf, cap);
       if (!grown) {
         free(buf);
-        fclose(f);
         errno = ENOMEM;
         return NULL;
       }
@@ -106,12 +138,10 @@ static char* read_all(const char* path, usz* len) {
     i32 saved = errno;
 
     free(buf);
-    fclose(f);
     errno = saved;
     return NULL;
   }
 
-  fclose(f);
   *len = n;
   return buf;
 }

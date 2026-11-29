@@ -43,7 +43,7 @@
 #define H_LINE      "\xe2\x94\x80"
 
 struct app {
-  char* path;         /* the file read, owned */
+  char* path;         /* the file read, owned, - for stdin */
   const char* name;   /* its last part */
   const char* dir;    /* with latest, the folder followed */
   const char* latest; /* the pattern its files are matched with, or NULL */
@@ -1008,7 +1008,7 @@ static void set_path(app* a, char* path) {
 
   free(a->path);
   a->path = path;
-  a->name = slash ? slash + 1 : path;
+  a->name = strcmp(path, "-") == 0 ? "stdin" : slash ? slash + 1 : path;
 }
 
 /* the next probe runs again over the new inputs. */
@@ -1478,8 +1478,8 @@ static i32 found_text(app* a, char* buf, usz cap) {
   return total;
 }
 
-/* the watch interval, the file's modification time and when it was last
- * read, as many of them as fit in room columns. */
+/* the watch interval, the file's modification time, which stdin has none
+ * of, and when it was last read, as many of them as fit in room columns. */
 static void times(const app* a, char* buf, usz cap, i32 room) {
   char at[32];
   usz n = 0;
@@ -1495,9 +1495,13 @@ static void times(const app* a, char* buf, usz cap, i32 room) {
     if (!add_part(buf, cap, &n, part, room)) return;
   }
 
-  view_clock(a->stamp.mtime_ns / 1000000, a->wall_ms, at, sizeof(at));
-  snprintf(part, sizeof(part), " mod %s ", at);
-  if (!add_part(buf, cap, &n, part, room) || !a->loaded_ms) return;
+  if (strcmp(a->path, "-") != 0) {
+    view_clock(a->stamp.mtime_ns / 1000000, a->wall_ms, at, sizeof(at));
+    snprintf(part, sizeof(part), " mod %s ", at);
+    if (!add_part(buf, cap, &n, part, room)) return;
+  }
+
+  if (!a->loaded_ms) return;
 
   view_clock(a->loaded_ms, a->wall_ms, at, sizeof(at));
   snprintf(part, sizeof(part), " loaded %s ", at);

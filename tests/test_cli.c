@@ -16,6 +16,7 @@ static void test_query(void);
 static void test_input_modes(void);
 static void test_watch(void);
 static void test_latest(void);
+static void test_stdin(void);
 static void test_watch_malformed(void);
 static void test_args(void);
 static void test_argjson_malformed(void);
@@ -161,6 +162,23 @@ static void test_latest(void) {
   ASSERT_EQ(parse(&o, "--latest", "", "dir", NULL), CLI_USAGE);
 }
 
+static void test_stdin(void) {
+  cli_opts o;
+
+  ASSERT_EQ(parse(&o, "-", NULL), CLI_RUN);
+  CHECK(strcmp(o.app.path, "-") == 0);
+  jv_free(o.app.args);
+
+  ASSERT_EQ(parse(&o, "-q", "keys", "-", "-R", NULL), CLI_RUN);
+  CHECK(strcmp(o.app.path, "-") == 0);
+  jv_free(o.app.args);
+
+  ASSERT_EQ(parse(&o, "-", "--watch", NULL), CLI_USAGE);
+  CHECK(strstr(err, "--watch cannot follow stdin") != NULL);
+  ASSERT_EQ(parse(&o, "--latest", "*.save", "-", NULL), CLI_USAGE);
+  CHECK(strstr(err, "--latest cannot follow stdin") != NULL);
+}
+
 static void test_watch_malformed(void) {
   cli_opts o;
 
@@ -230,6 +248,7 @@ static void test_short_forms(void) {
    f(test_input_modes)        \
    f(test_watch)              \
    f(test_latest)             \
+   f(test_stdin)              \
    f(test_watch_malformed)    \
    f(test_args)               \
    f(test_argjson_malformed)  \
