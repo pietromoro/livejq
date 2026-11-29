@@ -9,16 +9,20 @@
 
 #include "views.h"
 
-#define MAX_EXACT   9007199254740992.0 /* 2^53 */
-#define MAX_FIXED   1e21 /* doubles from here print with an exponent */
-#define MAX_DIGITS  320  /* of a number grouped by thousands */
-#define SEPARATORS  5    /* sep's own settings, after its default */
-#define MAX_SECONDS 1e15               /* its milliseconds still fit an i64 */
-#define DAY         86400
-#define MIN_BINARY  16  /* base64 shorter than this must decode to text */
-#define MIN_HEX     8   /* hex digits below this get no view */
-#define MAX_DUMP    256 /* bytes shown as hex, the rest cut */
-#define GREGORIAN   122192928000000000 /* 100 ns ticks from 1582-10-15 to the epoch */
+#define MAX_EXACT    9007199254740992.0 /* 2^53 */
+#define MAX_FIXED    1e21 /* doubles from here print with an exponent */
+#define MAX_DIGITS   320  /* of a number grouped by thousands */
+#define SEPARATORS   5    /* sep's own settings, after its default */
+#define PREFIXES     10   /* pfx's own settings, after its best fit */
+#define UNPREFIXED   4    /* the place of 1 among the powers */
+#define POWERS       11
+#define MAX_DECIMALS 24 /* a value scaled below these is not written out */
+#define MAX_SECONDS  1e15               /* its milliseconds still fit an i64 */
+#define DAY          86400
+#define MIN_BINARY   16  /* base64 shorter than this must decode to text */
+#define MIN_HEX      8   /* hex digits below this get no view */
+#define MAX_DUMP     256 /* bytes shown as hex, the rest cut */
+#define GREGORIAN    122192928000000000 /* 100 ns ticks from 1582-10-15 to the epoch */
 
 /* a moment, from a number whose unit was guessed. */
 typedef struct {
@@ -42,6 +46,9 @@ static jv exponent(f64 d);
 static jv separated(jv v, const view_ctx* ctx);
 static b8 plain_digits(jv v, char* buf, usz cap);
 static b8 is_plain(const char* s);
+static jv prefixed(f64 d, u8 setting);
+static i32 prefix_of(u8 setting);
+static b8 three_digits(f64* v, i32* dec);
 static jv bytes(i64 n, f64 base, const char* const* units);
 static jv duration(f64 d);
 static jv short_duration(f64 d);
@@ -93,6 +100,8 @@ static const char* const second_units[] = { "ms", "\xc2\xb5s", "ns" };
 static const f64 per_second[] = { 1, 1, 1e3, 1e6, 1e9 }; /* by time_unit, seconds without one */
 static const char separators[] = " ,._'"; /* by setting, from 1 */
 static const char* const separator_names[] = { "", "space", ",", ".", "_", "'" };
+static const char* const prefixes[POWERS] = { "p", "n", "\xc2\xb5", "m", "", "k", "M", "G", "T", "P", "E" };
+static const f64 powers[POWERS] = { 1e-12, 1e-9, 1e-6, 1e-3, 1, 1e3, 1e6, 1e9, 1e12, 1e15, 1e18 };
 static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
 static const char weekdays[] = "MonTueWedThuFriSatSun";
 
@@ -138,6 +147,7 @@ const char* view_name(view_id id) {
     case VIEW_BINARY: return "bin";
     case VIEW_EXPONENT: return "exp";
     case VIEW_SEPARATED: return "sep";
+    case VIEW_PREFIXED: return "pfx";
     case VIEW_BYTES: return "iec";
     case VIEW_BYTES_SI: return "si";
     case VIEW_DURATION: return "dur";
@@ -160,12 +170,15 @@ i32 view_settings(jv v, view_id id) {
   if (jv_get_kind(v) != JV_KIND_NUMBER) return 0;
   if (reads_unit(id)) return UNIT_COUNT;
   if (id == VIEW_SEPARATED) return SEPARATORS + 1;
+  if (id == VIEW_PREFIXED) return PREFIXES + 1;
 
   return 0;
 }
 
 const char* setting_name(view_id id, u8 setting) {
   if (id == VIEW_SEPARATED) return setting <= SEPARATORS ? separator_names[setting] : "";
+  if (id == VIEW_PREFIXED)
+    return setting > 0 && setting <= PREFIXES ? prefixes[prefix_of(setting)] : "";
   if (!reads_unit(id)) return "";
 
   switch ((time_unit)setting) {
@@ -210,6 +223,7 @@ jv view_text(jv v, view_id id, const view_ctx* ctx) {
     case VIEW_BINARY: return as_int(v, &n) ? in_base(n, 2, "0b") : jv_invalid();
     case VIEW_EXPONENT: return exponent(jv_number_value(v));
     case VIEW_SEPARATED: return separated(v, ctx);
+    case VIEW_PREFIXED: return prefixed(jv_number_value(v), ctx ? ctx->setting : 0);
     case VIEW_BYTES: return as_int(v, &n) ? bytes(n, 1024, iec_units) : jv_invalid();
     case VIEW_BYTES_SI: return as_int(v, &n) ? bytes(n, 1000, si_units) : jv_invalid();
     case VIEW_DURATION:
@@ -411,6 +425,63 @@ static b8 is_plain(const char* s) {
   }
 
   return *s == '\0';
+}
+
+/* d over the setting's power of a thousand, or for the default over the
+ * largest it reaches when it is outside [1, 1000), to three significant
+ * digits. */
+static jv prefixed(f64 d, u8 setting) {
+  f64 v = fabs(d);
+  i32 at = UNPREFIXED;
+  i32 dec;
+
+  if (!isfinite(d) || setting > PREFIXES) return jv_invalid();
+  if (setting == 0 && (v == 0 || (v >= 1 && v < 1000))) return jv_invalid();
+
+  if (setting > 0) at = prefix_of(setting);
+  else {
+    while (at < POWERS - 1 && v >= powers[at + 1]) at++;
+    while (at > 0 && v < powers[at]) at--;
+  }
+
+  v /= powers[at];
+  if (!three_digits(&v, &dec)) return jv_invalid();
+
+  if (setting == 0 && v >= 1000 && at < POWERS - 1) {
+    v /= 1000;
+    at++;
+    three_digits(&v, &dec);
+  }
+
+  char num[48];
+  put_trimmed(num, sizeof(num), v, dec);
+
+  char buf[64];
+  snprintf(buf, sizeof(buf), "%s%s%s", d < 0 && v != 0 ? "-" : "", num, prefixes[at]);
+  return jv_string(buf);
+}
+
+/* the setting's place among the powers: k M G T P E, then m µ n p. */
+static i32 prefix_of(u8 setting) {
+  return setting <= 6 ? UNPREFIXED + setting : UNPREFIXED + 6 - setting;
+}
+
+/* v rounded to three significant digits, with the decimals that takes.
+ * False when it is too large or too small to write out. */
+static b8 three_digits(f64* v, i32* dec) {
+  if (*v >= 1 && *v < MAX_FIXED) {
+    *v = round3(*v, dec);
+    return 1;
+  }
+
+  if (*v >= MAX_FIXED) return 0;
+
+  *dec = *v == 0 ? 0 : 2 - (i32)floor(log10(*v));
+  if (*dec > MAX_DECIMALS) return 0;
+
+  f64 scale = pow(10, *dec);
+  *v = round(*v * scale) / scale;
+  return 1;
 }
 
 /* n bytes in the largest unit it reaches, to three significant digits. */

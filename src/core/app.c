@@ -516,6 +516,9 @@ static void tree_key(app* a, u32 key) {
     case ',':
       tree_view(a->tree, (view_id[]){ VIEW_SEPARATED }, 1);
       break;
+    case 'm':
+      tree_view(a->tree, (view_id[]){ VIEW_PREFIXED }, 1);
+      break;
     case 'D':
       tree_view(a->tree, (view_id[]){ VIEW_DURATION }, 1);
       break;

@@ -57,7 +57,7 @@ In the tree:
 | `g` `G`           | top, bottom                                                    |
 | `/` `n` `N`       | search keys and values, next, previous match                   |
 | `v` `V`           | next, previous view: hex, thousands, sizes, times, base64, …   |
-| `u`               | the view's setting: a time's unit, the thousands separator    |
+| `u`               | the view's setting: a time's unit, a separator, a prefix       |
 | `0`               | the value as jq prints it                                      |
 | `y` `Y` `r`       | copy the value as JSON, its path, its raw text                 |
 | `p`               | pipe the query into the path under the cursor                  |

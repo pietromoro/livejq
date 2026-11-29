@@ -79,6 +79,7 @@ static void test_jwt_subtree(void);
 static void test_query_subtree(void);
 static void test_time_unit(void);
 static void test_separator_setting(void);
+static void test_prefix_setting(void);
 static void test_search(void);
 static void test_search_reveals(void);
 static void test_search_values(void);
@@ -674,6 +675,31 @@ static void test_separator_setting(void) {
   type(a, "j,");
   ASSERT_STREQ(row(a, 2), "    m: 42");
   remove(path);
+  app_free(a);
+}
+
+static void test_prefix_setting(void) {
+  app* a = open_app("tests/data/sample.json", "{n: 4200, f: 0.00025, s: 5}");
+
+  if (!a) return;
+
+  press(a, '\t');
+  type(a, "jm");
+  ASSERT_STREQ(row(a, 1), "    n: 4.2k  pfx");
+  press(a, 'u');
+  ASSERT_STREQ(row(a, 1), "    n: 4.2k  pfx k");
+  press(a, 'u');
+  ASSERT_STREQ(row(a, 1), "    n: 0.0042M  pfx M");
+  type(a, "uuuuuuuu");
+  ASSERT_STREQ(row(a, 1), "    n: 4200000000000000p  pfx p");
+  press(a, 'u');
+  ASSERT_STREQ(row(a, 1), "    n: 4.2k  pfx");
+  type(a, "jm");
+  ASSERT_STREQ(row(a, 2), "    f: 250\xc2\xb5  pfx");
+  type(a, "jm");
+  ASSERT_STREQ(row(a, 3), "    s: 5");
+  type(a, "km");
+  ASSERT_STREQ(row(a, 2), "    f: 0.00025");
   app_free(a);
 }
 
@@ -1593,6 +1619,7 @@ static void test_search_steps(void) {
    f(test_query_subtree)                  \
    f(test_time_unit)                      \
    f(test_separator_setting)              \
+   f(test_prefix_setting)                 \
    f(test_search)                         \
    f(test_search_reveals)                 \
    f(test_search_values)                  \

@@ -26,6 +26,7 @@ static void test_bases(void);
 static void test_negative_and_huge(void);
 static void test_exponent(void);
 static void test_separated(void);
+static void test_prefixed(void);
 static void test_locale_separator(void);
 static void test_bytes(void);
 static void test_duration(void);
@@ -164,6 +165,49 @@ static void test_separated(void) {
   ASSERT_STREQ(setting_name(VIEW_SEPARATED, 0), "");
   CHECK(settings_alike(VIEW_UTC, VIEW_DURATION));
   CHECK(!settings_alike(VIEW_SEPARATED, VIEW_UTC));
+}
+
+static void test_prefixed(void) {
+  ASSERT_STREQ(shown("4000", VIEW_PREFIXED), "4k");
+  ASSERT_STREQ(shown("1500000", VIEW_PREFIXED), "1.5M");
+  ASSERT_STREQ(shown("-2500", VIEW_PREFIXED), "-2.5k");
+  ASSERT_STREQ(shown("123456789", VIEW_PREFIXED), "123M");
+  ASSERT_STREQ(shown("999999", VIEW_PREFIXED), "1M");
+  ASSERT_STREQ(shown("5e21", VIEW_PREFIXED), "5000E");
+  ASSERT_STREQ(shown("1e300", VIEW_PREFIXED), "-");
+  ASSERT_STREQ(shown("0.004", VIEW_PREFIXED), "4m");
+  ASSERT_STREQ(shown("2.5e-7", VIEW_PREFIXED), "250n");
+  ASSERT_STREQ(shown("0.0000012345", VIEW_PREFIXED), "1.23\xc2\xb5");
+  ASSERT_STREQ(shown("0.9999", VIEW_PREFIXED), "1");
+  ASSERT_STREQ(shown("1e-15", VIEW_PREFIXED), "0.001p");
+  ASSERT_STREQ(shown("1e-40", VIEW_PREFIXED), "-");
+  ASSERT_STREQ(shown("500", VIEW_PREFIXED), "-");
+  ASSERT_STREQ(shown("1", VIEW_PREFIXED), "-");
+  ASSERT_STREQ(shown("0", VIEW_PREFIXED), "-");
+  ASSERT_STREQ(shown("\"4000\"", VIEW_PREFIXED), "-");
+
+  ASSERT_STREQ(shown_in("4200", VIEW_PREFIXED, 1), "4.2k");
+  ASSERT_STREQ(shown_in("4200", VIEW_PREFIXED, 2), "0.0042M");
+  ASSERT_STREQ(shown_in("4.2e9", VIEW_PREFIXED, 3), "4.2G");
+  ASSERT_STREQ(shown_in("4.2e12", VIEW_PREFIXED, 4), "4.2T");
+  ASSERT_STREQ(shown_in("4.2e15", VIEW_PREFIXED, 5), "4.2P");
+  ASSERT_STREQ(shown_in("4.2e18", VIEW_PREFIXED, 6), "4.2E");
+  ASSERT_STREQ(shown_in("4.2", VIEW_PREFIXED, 7), "4200m");
+  ASSERT_STREQ(shown_in("4.2e-6", VIEW_PREFIXED, 8), "4.2\xc2\xb5");
+  ASSERT_STREQ(shown_in("4.2e-9", VIEW_PREFIXED, 9), "4.2n");
+  ASSERT_STREQ(shown_in("4.2e-12", VIEW_PREFIXED, 10), "4.2p");
+  ASSERT_STREQ(shown_in("500", VIEW_PREFIXED, 1), "0.5k");
+  ASSERT_STREQ(shown_in("-500", VIEW_PREFIXED, 1), "-0.5k");
+  ASSERT_STREQ(shown_in("0", VIEW_PREFIXED, 1), "0k");
+  ASSERT_STREQ(shown_in("4.2", VIEW_PREFIXED, 1), "0.0042k");
+  ASSERT_STREQ(shown_in("999999", VIEW_PREFIXED, 1), "1000k");
+  ASSERT_STREQ(shown_in("4200", VIEW_PREFIXED, 11), "-");
+
+  CHECK(view_settings(jv_number(4000), VIEW_PREFIXED) == 11);
+  ASSERT_STREQ(setting_name(VIEW_PREFIXED, 0), "");
+  ASSERT_STREQ(setting_name(VIEW_PREFIXED, 1), "k");
+  ASSERT_STREQ(setting_name(VIEW_PREFIXED, 7), "m");
+  ASSERT_STREQ(setting_name(VIEW_PREFIXED, 10), "p");
 }
 
 static void test_locale_separator(void) {
@@ -468,7 +512,7 @@ static void test_query(void) {
 static void test_offered(void) {
   ASSERT_STREQ(offered("42"), "default hex oct bin exp iec si dur utc local date ago");
   ASSERT_STREQ(offered("1.5"), "default exp dur");
-  ASSERT_STREQ(offered("1500.5"), "default exp sep dur");
+  ASSERT_STREQ(offered("1500.5"), "default exp sep pfx dur");
   ASSERT_STREQ(offered("0"), "default hex oct bin iec si dur utc local date ago");
   ASSERT_STREQ(offered("\"hello\""), "default");
   ASSERT_STREQ(offered("\"2024-10-30\""), "default utc local date ago");
@@ -498,6 +542,7 @@ static void test_names(void) {
    f(test_negative_and_huge)  \
    f(test_exponent)           \
    f(test_separated)          \
+   f(test_prefixed)           \
    f(test_locale_separator)   \
    f(test_bytes)              \
    f(test_duration)           \

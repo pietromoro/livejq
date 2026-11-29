@@ -13,6 +13,7 @@ typedef enum {
   VIEW_BINARY,
   VIEW_EXPONENT,
   VIEW_SEPARATED, /* thousands grouped */
+  VIEW_PREFIXED,  /* scaled by a power of a thousand, as 4k or 250n */
   VIEW_BYTES,    /* 1024-based units */
   VIEW_BYTES_SI, /* 1000-based units */
   VIEW_DURATION, /* the number as seconds */
@@ -56,8 +57,9 @@ const char* view_name(view_id id);
 /* How many settings view id has for v, 0 for none. Setting 0 is the
  * default, and a setting the view_text of v does not apply in is skipped:
  * times read integers in a time_unit, durations read numbers in one but
- * UNIT_S, their default, and sep groups with the ctx's separator, then
- * with each other one. v is not consumed. */
+ * UNIT_S, their default, sep groups with the ctx's separator, then with
+ * each other one, and pfx picks the prefix that fits, then each of k M G
+ * T P E m µ n p. v is not consumed. */
 i32 view_settings(jv v, view_id id);
 /* The setting's short name in view id, "" for the default. */
 const char* setting_name(view_id id, u8 setting);
