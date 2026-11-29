@@ -214,6 +214,7 @@ app* app_new(const app_opts* opts, char* err, usz errlen) {
   if (!a->ev) abort();
 
   a->tree = tree_new();
+  tree_separator(a->tree, opts->separator);
 
   popup_init(&a->pop);
   hand_inputs(a, loaded.inputs);
@@ -511,6 +512,9 @@ static void tree_key(app* a, u32 key) {
       break;
     case 'e':
       tree_view(a->tree, (view_id[]){ VIEW_EXPONENT }, 1);
+      break;
+    case ',':
+      tree_view(a->tree, (view_id[]){ VIEW_SEPARATED }, 1);
       break;
     case 'D':
       tree_view(a->tree, (view_id[]){ VIEW_DURATION }, 1);

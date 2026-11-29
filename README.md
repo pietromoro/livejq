@@ -32,6 +32,9 @@ outside the query, lists every key of the focused zone.
 -R, --raw-input          read each line of the file as a string
     --arg NAME VALUE     bind $NAME to the string VALUE
     --argjson NAME JSON  bind $NAME to the JSON value
+    --separator CHAR     group thousands in the sep view with CHAR, one of
+                         , . _ ' and a space (default: the locale's, else
+                         a space)
 ```
 
 With `--latest`, the status bar names the file being shown. A newer file that does not parse
@@ -53,7 +56,8 @@ In the tree:
 | `H` `L`           | fold, unfold the whole subtree                                 |
 | `g` `G`           | top, bottom                                                    |
 | `/` `n` `N`       | search keys and values, next, previous match                   |
-| `v` `V`           | next, previous view: hex, sizes, times, base64, JWT, query, …  |
+| `v` `V`           | next, previous view: hex, thousands, sizes, times, base64, …   |
+| `u`               | the view's setting: a time's unit, the thousands separator    |
 | `0`               | the value as jq prints it                                      |
 | `y` `Y` `r`       | copy the value as JSON, its path, its raw text                 |
 | `p`               | pipe the query into the path under the cursor                  |

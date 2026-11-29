@@ -17,6 +17,7 @@
 #include "term.h"
 #include "thread.h"
 #include "tui.h"
+#include "views.h"
 
 #define TICK_MS    30
 #define CURSOR_BAR 4 /* PDCursesMod's caret, where 1 is an underline */
@@ -61,12 +62,16 @@ void tui_leave(void) {
 }
 
 i32 tui_run(const app_opts* opts) {
-  char err[256];
+  app_opts o = *opts;
   app* a;
   grid* g;
   b8 dirty = 1;
 
-  a = app_new(opts, err, sizeof(err));
+  setlocale(LC_ALL, "");
+  if (!o.separator) o.separator = view_separator(localeconv()->thousands_sep);
+
+  char err[256];
+  a = app_new(&o, err, sizeof(err));
   if (!a) {
     fprintf(stderr, "livejq: %s\n", err);
     return 1;
@@ -78,7 +83,6 @@ i32 tui_run(const app_opts* opts) {
     return 1;
   }
 
-  setlocale(LC_ALL, "");
   tui_enter();
   raw();
   noecho();

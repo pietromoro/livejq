@@ -12,6 +12,7 @@ typedef enum {
   VIEW_OCTAL,
   VIEW_BINARY,
   VIEW_EXPONENT,
+  VIEW_SEPARATED, /* thousands grouped */
   VIEW_BYTES,    /* 1024-based units */
   VIEW_BYTES_SI, /* 1000-based units */
   VIEW_DURATION, /* the number as seconds */
@@ -40,8 +41,9 @@ typedef enum {
 
 /* what a view needs besides the value. */
 typedef struct {
-  i64 now_ms; /* since the epoch */
-  u8 setting; /* one of the view's, see view_settings: a time_unit for times and durations */
+  i64 now_ms;     /* since the epoch */
+  u8 setting;     /* one of the view's, see view_settings: a time_unit for times and durations */
+  char separator; /* between thousands by default, 0 for a space */
 } view_ctx;
 
 /* The views that apply to v into out, VIEW_DEFAULT first. Returns how many.
@@ -53,11 +55,18 @@ b8 view_applies(jv v, view_id id);
 const char* view_name(view_id id);
 /* How many settings view id has for v, 0 for none. Setting 0 is the
  * default, and a setting the view_text of v does not apply in is skipped:
- * times read integers in a time_unit, and durations read numbers in one
- * but UNIT_S, which is their default. v is not consumed. */
+ * times read integers in a time_unit, durations read numbers in one but
+ * UNIT_S, their default, and sep groups with the ctx's separator, then
+ * with each other one. v is not consumed. */
 i32 view_settings(jv v, view_id id);
 /* The setting's short name in view id, "" for the default. */
 const char* setting_name(view_id id, u8 setting);
+/* Whether views a and b read a setting the same way, so it can pass from
+ * one to the other. */
+b8 settings_alike(view_id a, view_id b);
+/* s as a separator between thousands: one of , . _ ' and space, 0 for
+ * anything else, as a locale's thousands_sep may be. */
+char view_separator(const char* s);
 /* v as a string in view id, invalid when the view does not apply to it or
  * shows it as a tree. v is not consumed. ctx may be NULL when only whether
  * it applies matters. */

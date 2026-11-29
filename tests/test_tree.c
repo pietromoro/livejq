@@ -78,6 +78,7 @@ static void test_json_subtree(void);
 static void test_jwt_subtree(void);
 static void test_query_subtree(void);
 static void test_time_unit(void);
+static void test_separator_setting(void);
 static void test_search(void);
 static void test_search_reveals(void);
 static void test_search_values(void);
@@ -632,6 +633,46 @@ static void test_reload_keeps_views(void) {
   ASSERT_STREQ(row(a, 3), "      k: 2");
   ASSERT_STREQ(row(a, 4), "      m: 3");
   ASSERT_STREQ(status(a), ".s");
+  remove(path);
+  app_free(a);
+}
+
+static void test_separator_setting(void) {
+  const char* dir = getenv("TMPDIR");
+  char path[512];
+  app_event ev = { 0 };
+  app* a;
+
+  snprintf(path, sizeof(path), "%s/livejq-sep-%" PRId64 ".json", dir ? dir : "/tmp", clock_us());
+  write_file(path, "{\"n\":1234567.5,\"m\":42}");
+  a = open_app(path, ".");
+  if (!a) return;
+
+  press(a, '\t');
+  type(a, "j,");
+  ASSERT_STREQ(row(a, 1), "    n: 1 234 567.5  sep");
+  press(a, 'u');
+  ASSERT_STREQ(row(a, 1), "    n: 1,234,567.5  sep ,");
+  press(a, 'u');
+  ASSERT_STREQ(row(a, 1), "    n: 1.234.567,5  sep .");
+  type(a, "uu");
+  ASSERT_STREQ(row(a, 1), "    n: 1'234'567.5  sep '");
+  press(a, 'u');
+  ASSERT_STREQ(row(a, 1), "    n: 1 234 567.5  sep");
+  type(a, "uu");
+
+  write_file(path, "{\"n\":7654321,\"m\":42}");
+  ev.kind = EV_FILE_CHANGED;
+  app_feed(a, ev);
+  CHECK(app_settle(a, SETTLE_MS));
+  ASSERT_STREQ(row(a, 1), "    n: 7.654.321  sep .");
+
+  press(a, ',');
+  ASSERT_STREQ(row(a, 1), "    n: 7654321");
+  type(a, ",ut");
+  ASSERT_STREQ(row(a, 1), "    n: 1970-03-30T14:12:01Z  utc");
+  type(a, "j,");
+  ASSERT_STREQ(row(a, 2), "    m: 42");
   remove(path);
   app_free(a);
 }
@@ -1551,6 +1592,7 @@ static void test_search_steps(void) {
    f(test_jwt_subtree)                    \
    f(test_query_subtree)                  \
    f(test_time_unit)                      \
+   f(test_separator_setting)              \
    f(test_search)                         \
    f(test_search_reveals)                 \
    f(test_search_values)                  \

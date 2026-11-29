@@ -19,10 +19,14 @@
 
 static const char* shown(const char* json, view_id id);
 static const char* shown_in(const char* json, view_id id, u8 setting);
+static const char* grouped(const char* json, u8 setting, char separator);
+static const char* shown_with(const char* json, view_id id, const view_ctx* ctx);
 static const char* offered(const char* json);
 static void test_bases(void);
 static void test_negative_and_huge(void);
 static void test_exponent(void);
+static void test_separated(void);
+static void test_locale_separator(void);
 static void test_bytes(void);
 static void test_duration(void);
 static void test_time(void);
@@ -47,10 +51,22 @@ static const char* shown(const char* json, view_id id) { return shown_in(json, i
 
 /* shown, in the view's setting. */
 static const char* shown_in(const char* json, view_id id, u8 setting) {
+  view_ctx ctx = { NOW_MS, setting, 0 };
+
+  return shown_with(json, id, &ctx);
+}
+
+/* json in the sep view, in setting, grouping by separator by default. */
+static const char* grouped(const char* json, u8 setting, char separator) {
+  view_ctx ctx = { NOW_MS, setting, separator };
+
+  return shown_with(json, VIEW_SEPARATED, &ctx);
+}
+
+static const char* shown_with(const char* json, view_id id, const view_ctx* ctx) {
   static char buf[128];
   jv v = jv_parse(json);
-  view_ctx ctx = { NOW_MS, setting };
-  jv text = view_text(v, id, &ctx);
+  jv text = view_text(v, id, ctx);
 
   if (jv_is_valid(text)) snprintf(buf, sizeof(buf), "%s", jv_string_value(text));
   else strcpy(buf, "-");
@@ -115,6 +131,50 @@ static void test_exponent(void) {
   ASSERT_STREQ(shown("0.1", VIEW_EXPONENT), "1e-1");
   ASSERT_STREQ(shown("3.141592653589793", VIEW_EXPONENT), "3.141592653589793e0");
   ASSERT_STREQ(shown("0", VIEW_EXPONENT), "-");
+}
+
+static void test_separated(void) {
+  ASSERT_STREQ(grouped("1234567", 0, 0), "1 234 567");
+  ASSERT_STREQ(grouped("1000", 0, 0), "1 000");
+  ASSERT_STREQ(grouped("999", 0, 0), "-");
+  ASSERT_STREQ(grouped("999.99", 0, 0), "-");
+  ASSERT_STREQ(grouped("-1234.5678", 0, 0), "-1 234.5678");
+  ASSERT_STREQ(grouped("12345678901234567890123", 0, 0), "12 345 678 901 234 567 890 123");
+  ASSERT_STREQ(grouped("1.5e6", 0, 0), "1 500 000");
+  ASSERT_STREQ(grouped("1e300", 0, 0), "-");
+  ASSERT_STREQ(grouped("\"1234\"", 0, 0), "-");
+  ASSERT_STREQ(grouped("1234567.5", 0, ','), "1,234,567.5");
+  ASSERT_STREQ(grouped("1234567.5", 0, '.'), "1.234.567,5");
+  ASSERT_STREQ(grouped("1234567", 4, 0), "1_234_567");
+  ASSERT_STREQ(grouped("1234567", 5, 0), "1'234'567");
+  ASSERT_STREQ(grouped("1234567", 1, 0), "-");
+  ASSERT_STREQ(grouped("1234567", 1, ','), "1 234 567");
+  ASSERT_STREQ(grouped("1234567", 2, ','), "-");
+  ASSERT_STREQ(grouped("1234567", 6, 0), "-");
+
+  view_ctx ctx = { NOW_MS, 0, 0 };
+  jv computed = jv_number(1234.5);
+  jv text = view_text(computed, VIEW_SEPARATED, &ctx);
+  ASSERT_STREQ(jv_string_value(text), "1 234.5");
+  jv_free(text);
+  jv_free(computed);
+
+  CHECK(view_settings(jv_number(1234), VIEW_SEPARATED) == 6);
+  ASSERT_STREQ(setting_name(VIEW_SEPARATED, 1), "space");
+  ASSERT_STREQ(setting_name(VIEW_SEPARATED, 0), "");
+  CHECK(settings_alike(VIEW_UTC, VIEW_DURATION));
+  CHECK(!settings_alike(VIEW_SEPARATED, VIEW_UTC));
+}
+
+static void test_locale_separator(void) {
+  CHECK(view_separator(",") == ',');
+  CHECK(view_separator("'") == '\'');
+  CHECK(view_separator(" ") == ' ');
+  CHECK(view_separator("") == 0);
+  CHECK(view_separator(NULL) == 0);
+  CHECK(view_separator("\xc2\xa0") == 0);
+  CHECK(view_separator(",,") == 0);
+  CHECK(view_separator("x") == 0);
 }
 
 static void test_bytes(void) {
@@ -408,6 +468,7 @@ static void test_query(void) {
 static void test_offered(void) {
   ASSERT_STREQ(offered("42"), "default hex oct bin exp iec si dur utc local date ago");
   ASSERT_STREQ(offered("1.5"), "default exp dur");
+  ASSERT_STREQ(offered("1500.5"), "default exp sep dur");
   ASSERT_STREQ(offered("0"), "default hex oct bin iec si dur utc local date ago");
   ASSERT_STREQ(offered("\"hello\""), "default");
   ASSERT_STREQ(offered("\"2024-10-30\""), "default utc local date ago");
@@ -436,6 +497,8 @@ static void test_names(void) {
    f(test_bases)              \
    f(test_negative_and_huge)  \
    f(test_exponent)           \
+   f(test_separated)          \
+   f(test_locale_separator)   \
    f(test_bytes)              \
    f(test_duration)           \
    f(test_time)               \

@@ -128,6 +128,7 @@ static void key_segment(strbuf* b, jv key, i32 depth);
 static void cycle_view(tree* t, i32 step);
 static void cycle_setting(tree* t);
 static void set_view(tree* t, view_id id, u8 setting);
+static u8 kept_setting(tree* t, view_id id);
 static void spread_view(tree* t);
 static node* view_node(tree* t);
 static view_id implied_view(tree* t, i32 parent, jv key);
@@ -282,6 +283,8 @@ void tree_do(tree* t, tree_op op) {
 
 void tree_clock(tree* t, i64 wall_ms) { t->ctx.now_ms = wall_ms; }
 
+void tree_separator(tree* t, char separator) { t->ctx.separator = separator; }
+
 void tree_view(tree* t, const view_id* ids, i32 n) {
   i32 at = -1;
 
@@ -293,11 +296,11 @@ void tree_view(tree* t, const view_id* ids, i32 n) {
   for (i32 i = at + 1; i < n; i++) {
     if (!view_applies(t->rows[t->cursor].value, ids[i])) continue;
 
-    set_view(t, ids[i], t->rows[t->cursor].setting);
+    set_view(t, ids[i], kept_setting(t, ids[i]));
     return;
   }
 
-  if (at >= 0) set_view(t, VIEW_DEFAULT, t->rows[t->cursor].setting);
+  if (at >= 0) set_view(t, VIEW_DEFAULT, 0);
 }
 
 b8 tree_scroll(tree* t, i32 n) {
@@ -698,7 +701,7 @@ static void cycle_view(tree* t, i32 step) {
     if (ids[i] == t->rows[t->cursor].view) at = i;
 
   at = step == 0 ? 0 : (at + step + n) % n;
-  set_view(t, ids[at], step == 0 ? 0 : t->rows[t->cursor].setting);
+  set_view(t, ids[at], step == 0 ? 0 : kept_setting(t, ids[at]));
 }
 
 /* the next setting the cursor's view applies in, as the units a time reads,
@@ -723,6 +726,13 @@ static void cycle_setting(tree* t) {
   }
 
   set_view(t, w->view, 0);
+}
+
+/* the cursor's setting, when view id reads it as the cursor's view does. */
+static u8 kept_setting(tree* t, view_id id) {
+  const row* w = &t->rows[t->cursor];
+
+  return settings_alike(w->view, id) ? w->setting : 0;
 }
 
 static void set_view(tree* t, view_id id, u8 setting) {

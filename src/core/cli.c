@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "cli.h"
+#include "views.h"
 
 #define DEFAULT_WATCH_MS 1000
 #define MIN_WATCH_SECS   0.001
@@ -14,6 +15,7 @@ static b8 option(i32 argc, char** argv, i32* i, cli_opts* opts, char* err, usz e
 static const char* value(i32 argc, char** argv, i32* i, char* err, usz errlen);
 static b8 watch(i32 argc, char** argv, i32* i, cli_opts* opts, char* err, usz errlen);
 static b8 latest(i32 argc, char** argv, i32* i, cli_opts* opts, char* err, usz errlen);
+static b8 separator(i32 argc, char** argv, i32* i, cli_opts* opts, char* err, usz errlen);
 static b8 bind_arg(i32 argc, char** argv, i32* i, cli_opts* opts, char* err, usz errlen);
 static cli_action drop_args(cli_opts* opts, cli_action action);
 
@@ -37,6 +39,9 @@ const char cli_usage[] =
   "  -R, --raw-input          read each line of the file as a string\n"
   "      --arg NAME VALUE     bind $NAME to the string VALUE\n"
   "      --argjson NAME JSON  bind $NAME to the JSON value\n"
+  "      --separator CHAR     group thousands in the sep view with CHAR, one of\n"
+  "                           , . _ ' and a space (default: the locale's, else\n"
+  "                           a space)\n"
   "  -h, --help               show this help\n"
   "  -V, --version            show the version, license and acknowledgments\n"
   "      --                   end of options, the next argument is the file\n";
@@ -118,6 +123,7 @@ static b8 option(i32 argc, char** argv, i32* i, cli_opts* opts, char* err, usz e
     return (opts->app.query_folder = value(argc, argv, i, err, errlen)) != NULL;
   if (is(s, "--latest", "-l")) return latest(argc, argv, i, opts, err, errlen);
   if (is(s, "--watch", "-w")) return watch(argc, argv, i, opts, err, errlen);
+  if (strcmp(s, "--separator") == 0) return separator(argc, argv, i, opts, err, errlen);
   if (
     strcmp(s, "--arg") == 0
     || strcmp(s, "--argjson") == 0
@@ -173,6 +179,20 @@ static b8 latest(i32 argc, char** argv, i32* i, cli_opts* opts, char* err, usz e
   }
 
   opts->app.latest = pattern;
+  return 1;
+}
+
+static b8 separator(i32 argc, char** argv, i32* i, cli_opts* opts, char* err, usz errlen) {
+  const char* s = value(argc, argv, i, err, errlen);
+
+  if (!s) return 0;
+
+  opts->app.separator = view_separator(s);
+  if (!opts->app.separator) {
+    snprintf(err, errlen, "--separator: '%s' is not one of , . _ ' and a space", s);
+    return 0;
+  }
+
   return 1;
 }
 

@@ -10,6 +10,9 @@
 #include "views.h"
 
 #define MAX_EXACT   9007199254740992.0 /* 2^53 */
+#define MAX_FIXED   1e21 /* doubles from here print with an exponent */
+#define MAX_DIGITS  320  /* of a number grouped by thousands */
+#define SEPARATORS  5    /* sep's own settings, after its default */
 #define MAX_SECONDS 1e15               /* its milliseconds still fit an i64 */
 #define DAY         86400
 #define MIN_BINARY  16  /* base64 shorter than this must decode to text */
@@ -36,10 +39,14 @@ typedef struct {
 static b8 as_int(jv v, i64* out);
 static jv in_base(i64 n, u32 base, const char* prefix);
 static jv exponent(f64 d);
+static jv separated(jv v, const view_ctx* ctx);
+static b8 plain_digits(jv v, char* buf, usz cap);
+static b8 is_plain(const char* s);
 static jv bytes(i64 n, f64 base, const char* const* units);
 static jv duration(f64 d);
 static jv short_duration(f64 d);
 static b8 is_time(view_id id);
+static b8 reads_unit(view_id id) { return is_time(id) || id == VIEW_DURATION; }
 static jv in_time(instant at, view_id id, const view_ctx* ctx);
 static jv timestamp(instant at, view_id id);
 static jv relative(instant at, i64 now_ms);
@@ -84,6 +91,8 @@ static const char* const iec_units[] = { "B", "KiB", "MiB", "GiB", "TiB", "PiB",
 static const char* const si_units[] = { "B", "kB", "MB", "GB", "TB", "PB", "EB", NULL };
 static const char* const second_units[] = { "ms", "\xc2\xb5s", "ns" };
 static const f64 per_second[] = { 1, 1, 1e3, 1e6, 1e9 }; /* by time_unit, seconds without one */
+static const char separators[] = " ,._'"; /* by setting, from 1 */
+static const char* const separator_names[] = { "", "space", ",", ".", "_", "'" };
 static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
 static const char weekdays[] = "MonTueWedThuFriSatSun";
 
@@ -128,6 +137,7 @@ const char* view_name(view_id id) {
     case VIEW_OCTAL: return "oct";
     case VIEW_BINARY: return "bin";
     case VIEW_EXPONENT: return "exp";
+    case VIEW_SEPARATED: return "sep";
     case VIEW_BYTES: return "iec";
     case VIEW_BYTES_SI: return "si";
     case VIEW_DURATION: return "dur";
@@ -148,13 +158,15 @@ const char* view_name(view_id id) {
 
 i32 view_settings(jv v, view_id id) {
   if (jv_get_kind(v) != JV_KIND_NUMBER) return 0;
-  if (is_time(id) || id == VIEW_DURATION) return UNIT_COUNT;
+  if (reads_unit(id)) return UNIT_COUNT;
+  if (id == VIEW_SEPARATED) return SEPARATORS + 1;
 
   return 0;
 }
 
 const char* setting_name(view_id id, u8 setting) {
-  if (!is_time(id) && id != VIEW_DURATION) return "";
+  if (id == VIEW_SEPARATED) return setting <= SEPARATORS ? separator_names[setting] : "";
+  if (!reads_unit(id)) return "";
 
   switch ((time_unit)setting) {
     case UNIT_S: return "s";
@@ -163,6 +175,14 @@ const char* setting_name(view_id id, u8 setting) {
     case UNIT_NS: return "ns";
     default: return "";
   }
+}
+
+b8 settings_alike(view_id a, view_id b) { return a == b || (reads_unit(a) && reads_unit(b)); }
+
+char view_separator(const char* s) {
+  if (!s || !s[0] || s[1] || !strchr(separators, s[0])) return 0;
+
+  return s[0];
 }
 
 jv view_text(jv v, view_id id, const view_ctx* ctx) {
@@ -189,6 +209,7 @@ jv view_text(jv v, view_id id, const view_ctx* ctx) {
     case VIEW_OCTAL: return as_int(v, &n) ? in_base(n, 8, "0o") : jv_invalid();
     case VIEW_BINARY: return as_int(v, &n) ? in_base(n, 2, "0b") : jv_invalid();
     case VIEW_EXPONENT: return exponent(jv_number_value(v));
+    case VIEW_SEPARATED: return separated(v, ctx);
     case VIEW_BYTES: return as_int(v, &n) ? bytes(n, 1024, iec_units) : jv_invalid();
     case VIEW_BYTES_SI: return as_int(v, &n) ? bytes(n, 1000, si_units) : jv_invalid();
     case VIEW_DURATION:
@@ -306,6 +327,90 @@ static jv exponent(f64 d) {
   char out[48];
   snprintf(out, sizeof(out), "%se%d", buf, atoi(e + 1));
   return jv_string(out);
+}
+
+/* v's whole digits in threes split by the setting's separator, then its
+ * fraction after a point, or a comma when the separator is a point. */
+static jv separated(jv v, const view_ctx* ctx) {
+  char sep = ctx && ctx->separator ? ctx->separator : ' ';
+  u8 setting = ctx ? ctx->setting : 0;
+
+  if (setting > SEPARATORS || (setting > 0 && separators[setting - 1] == sep)) return jv_invalid();
+  if (setting > 0) sep = separators[setting - 1];
+
+  char digits[MAX_DIGITS];
+  if (!plain_digits(v, digits, sizeof(digits))) return jv_invalid();
+
+  b8 negative = digits[0] == '-';
+  const char* s = digits + negative;
+  usz whole = strspn(s, "0123456789");
+  if (whole < 4) return jv_invalid();
+
+  char out[MAX_DIGITS * 2];
+  usz o = 0;
+  if (negative) out[o++] = '-';
+
+  for (usz i = 0; i < whole; i++) {
+    if (i > 0 && (whole - i) % 3 == 0) out[o++] = sep;
+    out[o++] = s[i];
+  }
+
+  if (s[whole]) {
+    out[o++] = sep == '.' ? ',' : '.';
+    strcpy(out + o, s + whole + 1);
+  } else out[o] = '\0';
+
+  return jv_string(out);
+}
+
+/* v as a plain decimal into buf: the literal when the file wrote it so,
+ * else the fewest digits that read back as the double. */
+static b8 plain_digits(jv v, char* buf, usz cap) {
+  f64 d = jv_number_value(v);
+  i32 p = 0;
+
+  if (jv_number_has_literal(v)) {
+    const char* lit = jv_number_get_literal(v);
+
+    if (is_plain(lit) && strlen(lit) < cap) {
+      strcpy(buf, lit);
+      return 1;
+    }
+  }
+
+  if (!isfinite(d) || fabs(d) >= MAX_FIXED) return 0;
+
+  char e[40];
+  do snprintf(e, sizeof(e), "%.*e", p, d);
+  while (strtod(e, NULL) != d && ++p < 17);
+
+  i32 decimals = p - atoi(strchr(e, 'e') + 1);
+  snprintf(buf, cap, "%.*f", decimals > 0 ? decimals : 0, d);
+  for (char* c = buf; *c; c++)
+    if (*c != '-' && (*c < '0' || *c > '9')) *c = '.'; /* a locale's decimal comma */
+
+  return 1;
+}
+
+/* -?digits(.digits)?, as JSON writes a number without an exponent. */
+static b8 is_plain(const char* s) {
+  usz whole;
+
+  if (*s == '-') s++;
+
+  whole = strspn(s, "0123456789");
+  if (whole == 0) return 0;
+
+  s += whole;
+  if (*s == '.') {
+    usz frac = strspn(s + 1, "0123456789");
+
+    if (frac == 0) return 0;
+
+    s += 1 + frac;
+  }
+
+  return *s == '\0';
 }
 
 /* n bytes in the largest unit it reaches, to three significant digits. */

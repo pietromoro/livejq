@@ -67,6 +67,7 @@ typedef struct {
   usz cap;                  /* default 10000 */
   i64 watch_ms;             /* 0 when not watching */
   const char* query_folder; /* NULL without a sidebar */
+  char separator;           /* between thousands in the sep view, 0 for a space */
 } app_opts;
 
 typedef struct app app;

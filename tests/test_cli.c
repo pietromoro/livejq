@@ -16,6 +16,7 @@ static void test_query(void);
 static void test_input_modes(void);
 static void test_watch(void);
 static void test_latest(void);
+static void test_separator(void);
 static void test_stdin(void);
 static void test_watch_malformed(void);
 static void test_args(void);
@@ -163,6 +164,27 @@ static void test_latest(void) {
   ASSERT_EQ(parse(&o, "--latest", "", "dir", NULL), CLI_USAGE);
 }
 
+static void test_separator(void) {
+  cli_opts o;
+
+  ASSERT_EQ(parse(&o, "a.json", NULL), CLI_RUN);
+  ASSERT_EQ(o.app.separator, 0);
+  jv_free(o.app.args);
+
+  ASSERT_EQ(parse(&o, "--separator", "_", "a.json", NULL), CLI_RUN);
+  ASSERT_EQ(o.app.separator, '_');
+  jv_free(o.app.args);
+
+  ASSERT_EQ(parse(&o, "--separator", " ", "a.json", NULL), CLI_RUN);
+  ASSERT_EQ(o.app.separator, ' ');
+  jv_free(o.app.args);
+
+  ASSERT_EQ(parse(&o, "--separator", "x", "a.json", NULL), CLI_USAGE);
+  CHECK(strstr(err, "'x'") != NULL);
+  ASSERT_EQ(parse(&o, "--separator", ",,", "a.json", NULL), CLI_USAGE);
+  ASSERT_EQ(parse(&o, "a.json", "--separator", NULL), CLI_USAGE);
+}
+
 static void test_stdin(void) {
   cli_opts o;
 
@@ -269,6 +291,7 @@ static void test_short_forms(void) {
    f(test_input_modes)        \
    f(test_watch)              \
    f(test_latest)             \
+   f(test_separator)          \
    f(test_stdin)              \
    f(test_watch_malformed)    \
    f(test_args)               \
