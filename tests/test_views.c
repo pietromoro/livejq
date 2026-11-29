@@ -18,7 +18,7 @@
 #define NOW_MS 1730300000000 /* 2024-10-30T14:53:20Z */
 
 static const char* shown(const char* json, view_id id);
-static const char* shown_in(const char* json, view_id id, time_unit unit);
+static const char* shown_in(const char* json, view_id id, u8 setting);
 static const char* offered(const char* json);
 static void test_bases(void);
 static void test_negative_and_huge(void);
@@ -45,11 +45,11 @@ static void test_names(void);
 /* json parsed, then in view id; "-" when the view does not apply. */
 static const char* shown(const char* json, view_id id) { return shown_in(json, id, UNIT_AUTO); }
 
-/* shown, with times read in unit. */
-static const char* shown_in(const char* json, view_id id, time_unit unit) {
+/* shown, in the view's setting. */
+static const char* shown_in(const char* json, view_id id, u8 setting) {
   static char buf[128];
   jv v = jv_parse(json);
-  view_ctx ctx = { NOW_MS, unit };
+  view_ctx ctx = { NOW_MS, setting };
   jv text = view_text(v, id, &ctx);
 
   if (jv_is_valid(text)) snprintf(buf, sizeof(buf), "%s", jv_string_value(text));
@@ -209,10 +209,11 @@ static void test_units(void) {
   ASSERT_STREQ(shown_in("1500", VIEW_DURATION, UNIT_US), "1.5ms");
   ASSERT_STREQ(shown_in("2.5", VIEW_DURATION, UNIT_NS), "2.5ns");
   ASSERT_STREQ(shown_in("1500", VIEW_DURATION, UNIT_S), "-");
-  CHECK(view_takes_unit(jv_number(1.5), VIEW_DURATION));
-  CHECK(!view_takes_unit(jv_number(1.5), VIEW_BYTES));
-  ASSERT_STREQ(unit_name(UNIT_US), "\xc2\xb5s");
-  ASSERT_STREQ(unit_name(UNIT_AUTO), "");
+  CHECK(view_settings(jv_number(1.5), VIEW_DURATION) == UNIT_COUNT);
+  CHECK(view_settings(jv_number(1.5), VIEW_BYTES) == 0);
+  ASSERT_STREQ(setting_name(VIEW_UTC, UNIT_US), "\xc2\xb5s");
+  ASSERT_STREQ(setting_name(VIEW_UTC, UNIT_AUTO), "");
+  ASSERT_STREQ(setting_name(VIEW_HEX, UNIT_MS), "");
 }
 
 static void test_iso_strings(void) {

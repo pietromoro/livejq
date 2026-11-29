@@ -34,8 +34,8 @@ typedef struct {
   char* key; /* NULL when the slot is free */
   fold fold;
   view_id view;
-  time_unit unit;
-  b8 viewed; /* view set on this path, overriding the rule */
+  u8 setting; /* of the view, see view_settings */
+  b8 viewed;  /* view set on this path, overriding the rule */
 } node;
 
 /* a fold a search opened, and what it was before. */
@@ -61,7 +61,7 @@ typedef struct {
   i32 depth;
   b8 open;
   view_id view;
-  time_unit unit;
+  u8 setting; /* of the view, see view_settings */
 } row;
 
 struct tree {
@@ -126,8 +126,8 @@ static void remember_cursor(tree* t);
 static void row_key(tree* t, i32 r);
 static void key_segment(strbuf* b, jv key, i32 depth);
 static void cycle_view(tree* t, i32 step);
-static void cycle_unit(tree* t);
-static void set_view(tree* t, view_id id, time_unit unit);
+static void cycle_setting(tree* t);
+static void set_view(tree* t, view_id id, u8 setting);
 static void spread_view(tree* t);
 static node* view_node(tree* t);
 static view_id implied_view(tree* t, i32 parent, jv key);
@@ -266,8 +266,8 @@ void tree_do(tree* t, tree_op op) {
     case TREE_VIEW_SIBLINGS:
       spread_view(t);
       break;
-    case TREE_UNIT_NEXT:
-      cycle_unit(t);
+    case TREE_SETTING_NEXT:
+      cycle_setting(t);
       break;
   }
 
@@ -293,11 +293,11 @@ void tree_view(tree* t, const view_id* ids, i32 n) {
   for (i32 i = at + 1; i < n; i++) {
     if (!view_applies(t->rows[t->cursor].value, ids[i])) continue;
 
-    set_view(t, ids[i], t->rows[t->cursor].unit);
+    set_view(t, ids[i], t->rows[t->cursor].setting);
     return;
   }
 
-  if (at >= 0) set_view(t, VIEW_DEFAULT, t->rows[t->cursor].unit);
+  if (at >= 0) set_view(t, VIEW_DEFAULT, t->rows[t->cursor].setting);
 }
 
 b8 tree_scroll(tree* t, i32 n) {
@@ -498,7 +498,7 @@ static void add_rows(tree* t, jv value, jv key, i32 parent, i32 depth) {
   t->rows[r].parent = parent;
   t->rows[r].depth = depth;
   t->rows[r].view = shown->key ? shown->view : implied_view(t, parent, key);
-  t->rows[r].unit = shown->unit;
+  t->rows[r].setting = shown->setting;
   t->rows[r].derived = view_tree(value, t->rows[r].view);
   t->rows[r].open = is_open(t, &t->rows[r]);
   t->nrows++;
@@ -698,40 +698,41 @@ static void cycle_view(tree* t, i32 step) {
     if (ids[i] == t->rows[t->cursor].view) at = i;
 
   at = step == 0 ? 0 : (at + step + n) % n;
-  set_view(t, ids[at], step == 0 ? UNIT_AUTO : t->rows[t->cursor].unit);
+  set_view(t, ids[at], step == 0 ? 0 : t->rows[t->cursor].setting);
 }
 
-/* the next of s, ms, µs and ns the cursor's time view applies in, then
- * back to the guessed one. */
-static void cycle_unit(tree* t) {
+/* the next setting the cursor's view applies in, as the units a time reads,
+ * then back to the default. */
+static void cycle_setting(tree* t) {
   row* w = &t->rows[t->cursor];
   view_ctx ctx = t->ctx;
+  i32 n = view_settings(w->value, w->view);
 
-  if (!view_takes_unit(w->value, w->view)) return;
+  if (n == 0) return;
 
-  for (i32 u = (i32)w->unit + 1; u < UNIT_COUNT; u++) {
-    ctx.unit = (time_unit)u;
+  for (i32 s = (i32)w->setting + 1; s < n; s++) {
+    ctx.setting = (u8)s;
 
     jv text = view_text(w->value, w->view, &ctx);
     b8 applies = jv_is_valid(text);
     jv_free(text);
     if (applies) {
-      set_view(t, w->view, ctx.unit);
+      set_view(t, w->view, ctx.setting);
       return;
     }
   }
 
-  set_view(t, w->view, UNIT_AUTO);
+  set_view(t, w->view, 0);
 }
 
-static void set_view(tree* t, view_id id, time_unit unit) {
+static void set_view(tree* t, view_id id, u8 setting) {
   t->rows[t->cursor].view = id;
-  t->rows[t->cursor].unit = unit;
+  t->rows[t->cursor].setting = setting;
   row_key(t, t->cursor);
 
   node* n = node_at(t, t->key.s);
   n->view = id;
-  n->unit = unit;
+  n->setting = setting;
   n->viewed = 1;
   remember_cursor(t);
   rebuild(t);
@@ -741,7 +742,7 @@ static void set_view(tree* t, view_id id, time_unit unit) {
  * on the paths the pattern matches. */
 static void spread_view(tree* t) {
   view_id id = t->rows[t->cursor].view;
-  time_unit unit = t->rows[t->cursor].unit;
+  u8 setting = t->rows[t->cursor].setting;
   strbuf other = { 0 };
 
   row_key(t, t->cursor);
@@ -754,14 +755,14 @@ static void spread_view(tree* t) {
 
     t->nodes[i].viewed = 0;
     t->nodes[i].view = VIEW_DEFAULT;
-    t->nodes[i].unit = UNIT_AUTO;
+    t->nodes[i].setting = 0;
   }
 
   free(other.s);
 
   node* rule = node_at(t, t->pattern.s);
   rule->view = id;
-  rule->unit = unit;
+  rule->setting = setting;
   remember_cursor(t);
   rebuild(t);
 }
@@ -1202,10 +1203,10 @@ static void render_row(tree* t, grid* g, i32 r, i32 x, i32 y, i32 max_x, u8 flag
     return;
   }
 
-  ctx.unit = w->unit;
+  ctx.setting = w->setting;
   text = w->view == VIEW_DEFAULT ? jv_invalid() : view_text(w->value, w->view, &ctx);
-  if (w->unit != UNIT_AUTO && view_takes_unit(w->value, w->view)) {
-    snprintf(tag, sizeof(tag), "%s %s", view_name(w->view), unit_name(w->unit));
+  if (setting_name(w->view, w->setting)[0]) {
+    snprintf(tag, sizeof(tag), "%s %s", view_name(w->view), setting_name(w->view, w->setting));
   } else {
     snprintf(tag, sizeof(tag), "%s", view_name(w->view));
   }

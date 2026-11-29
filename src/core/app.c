@@ -529,7 +529,7 @@ static void tree_key(app* a, u32 key) {
       );
       break;
     case 'u':
-      tree_do(a->tree, TREE_UNIT_NEXT);
+      tree_do(a->tree, TREE_SETTING_NEXT);
       break;
     case '/':
       start_search(a);

@@ -146,12 +146,17 @@ const char* view_name(view_id id) {
   }
 }
 
-b8 view_takes_unit(jv v, view_id id) {
-  return jv_get_kind(v) == JV_KIND_NUMBER && (is_time(id) || id == VIEW_DURATION);
+i32 view_settings(jv v, view_id id) {
+  if (jv_get_kind(v) != JV_KIND_NUMBER) return 0;
+  if (is_time(id) || id == VIEW_DURATION) return UNIT_COUNT;
+
+  return 0;
 }
 
-const char* unit_name(time_unit unit) {
-  switch (unit) {
+const char* setting_name(view_id id, u8 setting) {
+  if (!is_time(id) && id != VIEW_DURATION) return "";
+
+  switch ((time_unit)setting) {
     case UNIT_S: return "s";
     case UNIT_MS: return "ms";
     case UNIT_US: return "\xc2\xb5s";
@@ -161,7 +166,7 @@ const char* unit_name(time_unit unit) {
 }
 
 jv view_text(jv v, view_id id, const view_ctx* ctx) {
-  time_unit unit = ctx ? ctx->unit : UNIT_AUTO;
+  time_unit unit = ctx && ctx->setting < UNIT_COUNT ? (time_unit)ctx->setting : UNIT_AUTO;
   instant at;
   i64 n;
 
