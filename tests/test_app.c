@@ -3,6 +3,7 @@
 
 #include "app.h"
 #include "defines.h"
+#include "highlight.h"
 #include "thread.h"
 
 #include "test_helper.in"
@@ -22,6 +23,7 @@ static const char* cells(app* a, i32 x, i32 y, i32 max_x);
 static const char* row(app* a, i32 n);
 static const char* query(app* a);
 static u8 style_at(app* a, i32 x, i32 y);
+static u8 attrs_at(app* a, i32 x, i32 y);
 static void test_multi_document(void);
 static void test_raw_lines(void);
 static void test_raw_slurp(void);
@@ -38,6 +40,7 @@ static void test_cancel_on_edit(void);
 static void test_invalid_json_opens(void);
 static void test_missing_file(void);
 static void test_stdin(void);
+static void test_error_underlined(void);
 
 static grid* screen;
 
@@ -129,6 +132,11 @@ static const char* query(app* a) {
 static u8 style_at(app* a, i32 x, i32 y) {
   line(a, y);
   return grid_at(screen, x, y).style & ~(STYLE_SELECTED | STYLE_SELECTED_IDLE);
+}
+
+static u8 attrs_at(app* a, i32 x, i32 y) {
+  line(a, y);
+  return grid_at(screen, x, y).attrs;
 }
 
 static void test_multi_document(void) {
@@ -376,6 +384,33 @@ static void test_stdin(void) {
   app_free(a);
 }
 
+/* the bytes jq points at keep their colors under the underline, which goes
+ * as soon as the text is no longer the one that failed. */
+static void test_error_underlined(void) {
+  const char* q = ".a | lenght(1)";
+  app* a = open_app("tests/data/sample.json", q, 0, 0, jv_invalid(), 0);
+
+  if (!a) return;
+
+  u8 styles[32];
+  highlight(q, strlen(q), styles);
+  ASSERT_EQ(attrs_at(a, QUERY_X + 4, 1), 0);
+  for (i32 i = 5; i < 11; i++) {
+    ASSERT_EQ(attrs_at(a, QUERY_X + i, 1), ATTR_UNDERLINE);
+    ASSERT_EQ(style_at(a, QUERY_X + i, 1), styles[i]);
+  }
+
+  ASSERT_EQ(attrs_at(a, QUERY_X + 11, 1), 0);
+
+  type(a, " ", 0);
+  ASSERT_EQ(attrs_at(a, QUERY_X + 5, 1), 0);
+
+  retype(a, ".a");
+  CHECK(app_settle(a, SETTLE_MS));
+  for (i32 x = 0; x < W; x++) ASSERT_EQ(attrs_at(a, x, 1), 0);
+  app_free(a);
+}
+
 #define TESTS(f)                                \
    f(test_multi_document)                       \
    f(test_raw_lines)                            \
@@ -392,7 +427,8 @@ static void test_stdin(void) {
    f(test_cancel_on_edit)                       \
    f(test_invalid_json_opens)                   \
    f(test_missing_file)                         \
-   f(test_stdin)
+   f(test_stdin)                                \
+   f(test_error_underlined)
 
 #define TEST_HELPER_MAIN
 

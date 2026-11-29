@@ -326,6 +326,7 @@ static void blit(const grid* g) {
       else if (c.style & STYLE_SELECTED_IDLE) attrs = idle_attrs;
 
       at = st < STYLE_COUNT ? attrs[st] : 0;
+      if (c.attrs & ATTR_UNDERLINE) at |= A_UNDERLINE;
 
       wc[0] = sizeof(wchar_t) < 4 && c.ch > 0xffff ? 0xfffd : (wchar_t)c.ch;
       wc[1] = 0;

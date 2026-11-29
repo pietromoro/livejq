@@ -44,6 +44,11 @@ typedef enum {
   STYLE_SELECTED_IDLE = 0x40, /* the same, while the tree has no focus */
 } style;
 
+/* drawn over a cell whatever its style. */
+typedef enum {
+  ATTR_UNDERLINE = 0x01,
+} attr;
+
 /* the cell right of a character two columns wide. */
 #define GRID_TAIL  0x110000
 #define GRID_MARKS 2 /* combining marks a cell keeps, the rest are left out */
@@ -52,6 +57,7 @@ typedef struct {
   u32 ch;
   u32 marks[GRID_MARKS]; /* drawn over ch, 0 past the last */
   u8 style;
+  u8 attrs; /* attr bits */
 } cell;
 
 typedef struct {
@@ -71,6 +77,9 @@ void grid_fill_span(grid* g, i32 x, i32 max_x, i32 y, u8 st);
 /* Sets the style of row y from column x up to max_x to st, keeping the
  * text. */
 void grid_restyle(grid* g, i32 x, i32 max_x, i32 y, u8 st);
+/* Adds the attr bits to row y from column x up to max_x, keeping the text
+ * and the style. */
+void grid_attr(grid* g, i32 x, i32 max_x, i32 y, u8 bits);
 /* Draws a box with rounded corners, its inside left untouched. */
 void grid_box(grid* g, i32 x, i32 y, i32 w, i32 h, u8 st);
 /* Writes UTF-8 text from column x, clipped at max_x. A character two

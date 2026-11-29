@@ -61,6 +61,14 @@ void grid_restyle(grid* g, i32 x, i32 max_x, i32 y, u8 st) {
   for (; x < max_x; x++) g->cells[y * g->w + x].style = st;
 }
 
+void grid_attr(grid* g, i32 x, i32 max_x, i32 y, u8 bits) {
+  if (y < 0 || y >= g->h) return;
+
+  if (x < 0) x = 0;
+  if (max_x > g->w) max_x = g->w;
+  for (; x < max_x; x++) g->cells[y * g->w + x].attrs |= bits;
+}
+
 void grid_box(grid* g, i32 x, i32 y, i32 w, i32 h, u8 st) {
   if (w < 2 || h < 2) return;
 

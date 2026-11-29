@@ -96,6 +96,10 @@ struct app {
   b8 edited;      /* not submitted yet */
   i64 submit_at;  /* debounce deadline */
   u64 pending;    /* submitted id awaiting its result */
+  char* asked;    /* the text submitted last */
+  char* failed;   /* the text that failed to compile, NULL for none */
+  i32 error_at;   /* and the bytes of it the error covers */
+  i32 error_len;
 
   b8 has_result;
   b8 stale;       /* outputs are from an older query */
@@ -150,6 +154,7 @@ static void submit(app* a);
 static b8 apply(app* a);
 static b8 failed(const app* a);
 static void render_query(app* a, grid* g);
+static void underline_error(app* a, grid* g, i32 x);
 static void render_tree(app* a, grid* g, i32 left, i32 rows);
 static i32 render_detail(app* a, grid* g, i32 left, i32 rows);
 static void render_popup(app* a, grid* g);
@@ -243,6 +248,8 @@ void app_free(app* a) {
   free(a->loaded_text);
   free(a->clip);
   free(a->path);
+  free(a->asked);
+  free(a->failed);
   free(a->tried);
   free(a);
 }
@@ -1212,6 +1219,10 @@ static b8 edit(editor* e, u32 key) {
 static void submit(app* a) {
   const char* q = a->query.text ? a->query.text : "";
 
+  free(a->asked);
+  a->asked = strdup(q);
+  if (!a->asked) abort();
+
   a->edited = 0;
   a->pending = eval_submit(a->ev, q[strspn(q, " \t\r\n")] ? q : ".", a->cap);
 }
@@ -1232,10 +1243,17 @@ static b8 apply(app* a) {
   a->error = r.error;
   if (r.compile_failed) {
     a->stale = 1;
+    free(a->failed);
+    a->failed = a->asked;
+    a->asked = NULL;
+    a->error_at = r.error_at;
+    a->error_len = r.error_len;
     jv_free(r.outputs);
     return 1;
   }
 
+  free(a->failed);
+  a->failed = NULL;
   a->stale = 0;
   a->capped = r.capped;
   a->elapsed_us = r.elapsed_us;
@@ -1283,12 +1301,27 @@ static void render_query(app* a, grid* g) {
   if (a->query.len == 0)
     grid_put_fit(g, x, 1, g->w - 2, PLACEHOLDER, strlen(PLACEHOLDER), STYLE_EMPTY);
 
+  i32 text_x = x;
   x = editor_render(&a->query, g, x, 1, g->w - 2, styles);
   free(styles);
+  underline_error(a, g, text_x);
   if (a->focus != FOCUS_QUERY) return;
 
   g->cursor_x = x;
   g->cursor_y = 1;
+}
+
+/* the bytes a compile error covers, while the box holds the text that
+ * failed. */
+static void underline_error(app* a, grid* g, i32 x) {
+  const char* q = a->query.text ? a->query.text : "";
+
+  if (!a->failed || a->error_len <= 0 || strcmp(q, a->failed) != 0) return;
+
+  usz at = (usz)a->error_at;
+  i32 from = editor_column(&a->query, x, at);
+  i32 to = editor_column(&a->query, x, at + (usz)a->error_len);
+  grid_attr(g, from < x ? x : from, to > g->w - 2 ? g->w - 2 : to, 1, ATTR_UNDERLINE);
 }
 
 static void render_tree(app* a, grid* g, i32 left, i32 rows) {

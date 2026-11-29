@@ -23,6 +23,7 @@ static void test_probe_first_input(void);
 static void test_query_stops_probe(void);
 static void test_compile_messages(void);
 static void test_cap_keeps_inputs(void);
+static void test_error_places(void);
 
 static eval_result probe(eval* e, const char* q, usz cap) {
   complete_ctx c;
@@ -192,6 +193,40 @@ static void test_cap_keeps_inputs(void) {
   jv_free(inputs);
 }
 
+/* bytes of the query, from jq's column and carets, on any line; none for
+ * a runtime error. */
+static void test_error_places(void) {
+  static const struct {
+    const char* query;
+    i32 at;
+    i32 len;
+  } cases[] = {
+      { ".a | lenght(1)", 5, 6 },
+      { "\"\xc3\xa9\" | foo", 7, 3 },
+      { "{a: 1", 4, 1 },
+      { ".a |\n  $y", 7, 2 },
+      { "error(\"boom\")", -1, 0 },
+  };
+  eval* e = eval_new();
+
+  eval_set_inputs(e, JV_ARRAY(jv_null()));
+  for (usz i = 0; i < ARRAY_LEN(cases); i++) {
+    eval_result r = { 0 };
+
+    u64 id = eval_submit(e, cases[i].query, 10);
+    if (!eval_wait(e, id, WAIT_MS) || !eval_take(e, &r)) {
+      FAIL("%s: no result", cases[i].query);
+      continue;
+    }
+
+    ASSERT_EQ(r.error_at, cases[i].at);
+    ASSERT_EQ(r.error_len, cases[i].len);
+    eval_result_free(&r);
+  }
+
+  eval_free(e);
+}
+
 #define TESTS(f)                \
    f(test_probe_hits)           \
    f(test_probe_cap_stops)      \
@@ -200,7 +235,8 @@ static void test_cap_keeps_inputs(void) {
    f(test_probe_first_input)    \
    f(test_query_stops_probe)    \
    f(test_compile_messages)     \
-   f(test_cap_keeps_inputs)
+   f(test_cap_keeps_inputs)     \
+   f(test_error_places)
 #define TEST_HELPER_MAIN
 
 /* curufmt skip translation-unit-order */

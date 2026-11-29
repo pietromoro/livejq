@@ -12,8 +12,10 @@ typedef struct {
   u64 id;
   b8 compile_failed;
   b8 capped;
-  jv outputs; /* may share values with the inputs */
-  jv error;   /* first error, string or null */
+  jv outputs;    /* may share values with the inputs */
+  jv error;      /* first error, string or null */
+  i32 error_at;  /* the query byte a compile error starts at, -1 for none */
+  i32 error_len; /* and the bytes it covers */
   i64 elapsed_us;
 } eval_result;
 

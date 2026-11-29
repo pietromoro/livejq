@@ -35,5 +35,8 @@ void editor_end(editor* e);
  * cursor visible, each byte in its style from styles (STYLE_NORMAL when
  * NULL). Returns the cursor's column. */
 i32 editor_render(editor* e, grid* g, i32 x, i32 y, i32 max_x, const u8* styles);
+/* The column byte at is drawn in by the last editor_render from column x,
+ * which may fall outside what it drew. */
+i32 editor_column(const editor* e, i32 x, usz at);
 
 #endif /* LIVEJQ_EDITOR_H */

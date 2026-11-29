@@ -126,6 +126,12 @@ i32 editor_render(editor* e, grid* g, i32 x, i32 y, i32 max_x, const u8* styles)
   return x + at - e->scroll;
 }
 
+i32 editor_column(const editor* e, i32 x, usz at) {
+  if (at > e->len) at = e->len;
+
+  return x + columns(e->text, 0, at) - e->scroll;
+}
+
 static b8 cut(editor* e, usz from, usz to) {
   if (from == to) return 0;
 

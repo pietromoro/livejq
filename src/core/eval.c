@@ -45,6 +45,14 @@ typedef struct {
   i32* cancel;
 } job;
 
+/* the first compile error, and where jq put it. */
+typedef struct {
+  jv msg;     /* string or null */
+  i32 line;   /* from 1, 0 when jq gave no place */
+  i32 column; /* in bytes, from 1, 0 when jq gave none */
+  i32 span;   /* the bytes its carets cover */
+} failure;
+
 /* what a probe has handed to the debug callback so far. */
 typedef struct {
   jv hits;
@@ -64,7 +72,8 @@ static void collect_hit(void* data, jv msg);
 static b8 key_list(jv v);
 static void ignore_msg(void* data, jv msg);
 static jv error_text(jv msg);
-static jv compile_message(const char* s);
+static jv compile_message(const char* s, failure* f);
+static i32 query_byte(const char* query, i32 line, i32 column);
 
 void jq_set_cancel_flag(jq_state* jq, i32* flag);
 
@@ -280,7 +289,7 @@ static i32 next_job(eval* e, job* j) {
 static b8 run(eval* e, const job* j, eval_result* out) {
   i64 start = clock_us();
   jq_state* jq = jq_init();
-  jv compile_error = jv_null();
+  failure compile_error = { jv_null(), 0, 0, 0 };
   i32 n_inputs = jv_array_length(jv_copy(e->inputs));
   b8 cancelled = 0;
   probed hits = { jv_array(), j->cap, 0, j->cancel };
@@ -293,6 +302,8 @@ static b8 run(eval* e, const job* j, eval_result* out) {
   out->capped = 0;
   out->outputs = jv_array();
   out->error = jv_null();
+  out->error_at = -1;
+  out->error_len = 0;
 
   jq_set_error_cb(jq, collect_error, &compile_error);
   if (j->probe) jq_set_debug_cb(jq, collect_hit, &hits);
@@ -303,8 +314,10 @@ static b8 run(eval* e, const job* j, eval_result* out) {
 
   if (!jq_compile_args(jq, j->query, jv_copy(e->args))) {
     out->compile_failed = 1;
-    out->error = compile_error;
-    compile_error = jv_null();
+    out->error = compile_error.msg;
+    compile_error.msg = jv_null();
+    out->error_at = query_byte(j->query, compile_error.line, compile_error.column);
+    if (out->error_at >= 0) out->error_len = compile_error.span;
     n_inputs = 0;
   }
 
@@ -352,7 +365,7 @@ static b8 run(eval* e, const job* j, eval_result* out) {
   } else
     jv_free(hits.hits);
 
-  jv_free(compile_error);
+  jv_free(compile_error.msg);
   jq_teardown(&jq);
   out->elapsed_us = clock_us() - start;
   if (cancelled) eval_result_free(out);
@@ -360,13 +373,13 @@ static b8 run(eval* e, const job* j, eval_result* out) {
 }
 
 static void collect_error(void* data, jv msg) {
-  jv* first = data;
+  failure* first = data;
 
-  if (jv_get_kind(*first) == JV_KIND_NULL && jv_get_kind(msg) == JV_KIND_STRING) {
+  if (jv_get_kind(first->msg) == JV_KIND_NULL && jv_get_kind(msg) == JV_KIND_STRING) {
     const char* s = jv_string_value(msg);
 
     if (strncmp(s, "jq: ", 4) == 0) s += 4;
-    *first = compile_message(s);
+    first->msg = compile_message(s, first);
   }
 
   jv_free(msg);
@@ -374,8 +387,9 @@ static void collect_error(void* data, jv msg) {
 
 /* jq's "error: MSG at <top-level>, line L, column C:" as "column C: MSG",
  * so the place survives a cut; the line is said only past the first.
- * Text in any other shape stays as it is. */
-static jv compile_message(const char* s) {
+ * Text in any other shape stays as it is. The place goes into f, with the
+ * carets jq draws under the query on the message's last line. */
+static jv compile_message(const char* s, failure* f) {
   if (strncmp(s, "error: ", 7) == 0) s += 7;
 
   const char* at = strstr(s, AT_TOP);
@@ -389,11 +403,29 @@ static jv compile_message(const char* s) {
 
   if (*end != ':') return jv_string(s);
 
+  const char* carets = strrchr(end, '\n');
+  f->line = line;
+  f->column = column;
+  f->span = carets ? (i32)strspn(carets + 1 + strspn(carets + 1, " "), "^") : 0;
+
   i32 len = (i32)(at - s);
   if (!column) return jv_string_fmt("line %d: %.*s%s", line, len, s, end + 1);
   if (line > 1) return jv_string_fmt("line %d, column %d: %.*s%s", line, column, len, s, end + 1);
 
   return jv_string_fmt("column %d: %.*s%s", column, len, s, end + 1);
+}
+
+/* the byte of query at line and column, both from 1, or -1 past its end or
+ * when either is 0. */
+static i32 query_byte(const char* query, i32 line, i32 column) {
+  if (line < 1 || column < 1) return -1;
+
+  const char* s = query;
+  while (--line > 0 && (s = strchr(s, '\n')) != NULL) s++;
+
+  if (!s || (usz)(column - 1) > strlen(s)) return -1;
+
+  return (i32)(s - query) + column - 1;
 }
 
 /* keeps what a probe tagged, and stops the job once cap are kept. */
