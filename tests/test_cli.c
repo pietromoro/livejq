@@ -24,6 +24,7 @@ static void test_end_of_options(void);
 static void test_short_forms(void);
 
 static char err[256];
+static b8 piped; /* stdin as parse shows it */
 
 /* Parses the NULL-terminated arguments after a program name. */
 static cli_action parse(cli_opts* o, ...) {
@@ -36,7 +37,7 @@ static cli_action parse(cli_opts* o, ...) {
     argc++;
   va_end(ap);
   err[0] = '\0';
-  return cli_parse(argc, argv, o, err, sizeof(err));
+  return cli_parse(argc, argv, piped, o, err, sizeof(err));
 }
 
 static void test_file_only(void) {
@@ -177,6 +178,26 @@ static void test_stdin(void) {
   CHECK(strstr(err, "--watch cannot follow stdin") != NULL);
   ASSERT_EQ(parse(&o, "--latest", "*.save", "-", NULL), CLI_USAGE);
   CHECK(strstr(err, "--latest cannot follow stdin") != NULL);
+
+  /* piped, a missing file is stdin, and a given one still wins. */
+  piped = 1;
+  ASSERT_EQ(parse(&o, NULL), CLI_RUN);
+  CHECK(strcmp(o.app.path, "-") == 0);
+  jv_free(o.app.args);
+
+  ASSERT_EQ(parse(&o, "-q", "keys", NULL), CLI_RUN);
+  CHECK(strcmp(o.app.path, "-") == 0);
+  jv_free(o.app.args);
+
+  ASSERT_EQ(parse(&o, "data.json", NULL), CLI_RUN);
+  CHECK(strcmp(o.app.path, "data.json") == 0);
+  jv_free(o.app.args);
+
+  ASSERT_EQ(parse(&o, "--watch", NULL), CLI_USAGE);
+  CHECK(strstr(err, "--watch cannot follow stdin") != NULL);
+  ASSERT_EQ(parse(&o, "--latest", "*.save", NULL), CLI_USAGE);
+  CHECK(strstr(err, "no folder") != NULL);
+  piped = 0;
 }
 
 static void test_watch_malformed(void) {

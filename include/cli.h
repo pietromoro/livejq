@@ -21,9 +21,9 @@ extern const char cli_usage[];
 /* The text --version prints: versions, license and acknowledgments. */
 extern const char cli_version[];
 
-/* Parses the arguments after argv[0] into opts, pointing into argv. On
- * CLI_RUN opts->app.args is an object for app_new to own; on any other
- * action nothing is left to free. */
-cli_action cli_parse(i32 argc, char** argv, cli_opts* opts, char* err, usz errlen);
+/* Parses the arguments after argv[0] into opts, pointing into argv. With
+ * stdin piped, a missing file is -. On CLI_RUN opts->app.args is an object
+ * for app_new to own; on any other action nothing is left to free. */
+cli_action cli_parse(i32 argc, char** argv, b8 piped, cli_opts* opts, char* err, usz errlen);
 
 #endif /* LIVEJQ_CLI_H */

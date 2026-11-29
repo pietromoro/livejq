@@ -11,7 +11,7 @@ livejq --query '.[] | select(.level == "error")' --watch app.json
 livejq --raw-input --slurp notes.txt
 livejq --query-folder queries/ data.json
 livejq --latest '*.save' store-archive/
-curl -s https://api.github.com/repos/jqlang/jq | livejq -
+curl -s https://api.github.com/repos/jqlang/jq | livejq
 ```
 
 Type a jq filter in the box at the top: the outputs follow as you type, as a tree you can fold,
@@ -38,8 +38,8 @@ With `--latest`, the status bar names the file being shown. A newer file that do
 yet, because its writer is not done, keeps the last data on screen until it does; one that is
 still broken and unchanged at the next look is shown with its error.
 
-A file of `-` reads stdin to its end before the UI opens, and the keys come from the terminal;
-`--watch` and `--latest` need a file to look at again.
+A file of `-`, or none with stdin piped, reads stdin to its end before the UI opens, and the
+keys come from the terminal; `--watch` and `--latest` need a file to look at again.
 
 ### Keys
 

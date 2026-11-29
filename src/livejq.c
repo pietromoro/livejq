@@ -3,6 +3,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <curses.h>
 
@@ -22,7 +23,7 @@ int main(int argc, char** argv) {
     return probe();
 
   char err[256];
-  action = cli_parse(argc, argv, &o, err, sizeof(err));
+  action = cli_parse(argc, argv, !isatty(STDIN_FILENO), &o, err, sizeof(err));
   if (action == CLI_HELP) {
     fputs(cli_usage, stdout);
     return 0;

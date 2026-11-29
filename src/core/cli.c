@@ -19,9 +19,11 @@ static cli_action drop_args(cli_opts* opts, cli_action action);
 
 const char cli_usage[] =
   "usage: livejq [options] <file>\n"
+  "       <command> | livejq [options]\n"
   "       livejq [options] --latest PATTERN <folder>\n"
   "\n"
-  "Runs a jq query live over a JSON file, or over stdin when the file is -.\n"
+  "Runs a jq query live over a JSON file, or over stdin when the file is -\n"
+  "or, with stdin piped, left out.\n"
   "\n"
   "options:\n"
   "  -q, --query TEXT         start with this query instead of .\n"
@@ -51,7 +53,7 @@ const char cli_version[] =
   "  Oniguruma " ONIG_VERSION ", Copyright (C) 2002-2021 K.Kosako, BSD 2-clause license\n"
   "  PDCursesMod " PDC_VERSION ", public domain\n";
 
-cli_action cli_parse(i32 argc, char** argv, cli_opts* opts, char* err, usz errlen) {
+cli_action cli_parse(i32 argc, char** argv, b8 piped, cli_opts* opts, char* err, usz errlen) {
   b8 options_done = 0;
 
   memset(opts, 0, sizeof(*opts));
@@ -79,6 +81,7 @@ cli_action cli_parse(i32 argc, char** argv, cli_opts* opts, char* err, usz errle
     if (!option(argc, argv, &i, opts, err, errlen)) return drop_args(opts, CLI_USAGE);
   }
 
+  if (!opts->app.path && piped && !opts->app.latest) opts->app.path = "-";
   if (!opts->app.path) {
     snprintf(err, errlen, opts->app.latest ? "no folder given" : "no file given");
     return drop_args(opts, CLI_USAGE);
