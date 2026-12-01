@@ -17,6 +17,7 @@ static void test_input_modes(void);
 static void test_watch(void);
 static void test_latest(void);
 static void test_separator(void);
+static void test_diff(void);
 static void test_stdin(void);
 static void test_watch_malformed(void);
 static void test_args(void);
@@ -185,6 +186,25 @@ static void test_separator(void) {
   ASSERT_EQ(parse(&o, "a.json", "--separator", NULL), CLI_USAGE);
 }
 
+static void test_diff(void) {
+  cli_opts o;
+
+  ASSERT_EQ(parse(&o, "--diff", "--watch", "a.json", NULL), CLI_RUN);
+  CHECK(o.app.diff);
+  jv_free(o.app.args);
+
+  ASSERT_EQ(parse(&o, "--diff", "-l", "*.save", "dir", NULL), CLI_RUN);
+  CHECK(o.app.diff);
+  jv_free(o.app.args);
+
+  ASSERT_EQ(parse(&o, "a.json", NULL), CLI_RUN);
+  CHECK(!o.app.diff);
+  jv_free(o.app.args);
+
+  ASSERT_EQ(parse(&o, "--diff", "a.json", NULL), CLI_USAGE);
+  CHECK(strstr(err, "--diff needs") != NULL);
+}
+
 static void test_stdin(void) {
   cli_opts o;
 
@@ -292,6 +312,7 @@ static void test_short_forms(void) {
    f(test_watch)              \
    f(test_latest)             \
    f(test_separator)          \
+   f(test_diff)               \
    f(test_stdin)              \
    f(test_watch_malformed)    \
    f(test_args)               \

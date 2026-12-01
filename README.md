@@ -32,6 +32,8 @@ outside the query, lists every key of the focused zone.
 -R, --raw-input          read each line of the file as a string
     --arg NAME VALUE     bind $NAME to the string VALUE
     --argjson NAME JSON  bind $NAME to the JSON value
+    --diff               mark what changed at each reload, with --watch or
+                         --latest
     --separator CHAR     group thousands in the sep view with CHAR, one of
                          , . _ ' and a space (default: the locale's, else
                          a space)

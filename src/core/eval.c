@@ -17,6 +17,7 @@ typedef struct {
   u64 done;    /* the last id run to its end */
   char* query; /* of the newest request */
   usz cap;
+  jv before;   /* to mark its outputs against, invalid for none */
   i32 cancel;  /* stops its running job */
   b8 ready;
   eval_result result;
@@ -41,6 +42,7 @@ typedef struct {
   u64 id;
   char* query;
   usz cap;
+  jv before;
   b8 probe;
   i32* cancel;
 } job;
@@ -61,7 +63,7 @@ typedef struct {
   i32* cancel;
 } probed;
 
-static u64 submit(eval* e, i32 kind, const char* query, usz cap);
+static u64 submit(eval* e, i32 kind, const char* query, usz cap, jv before);
 static b8 take(eval* e, i32 kind, eval_result* out);
 static b8 wait_for(eval* e, i32 kind, u64 id, i64 timeout_ms);
 static void worker_main(void* arg);
@@ -91,6 +93,8 @@ eval* eval_new(void) {
   for (i32 k = 0; k < 2; k++) {
     e->slots[k].result.outputs = jv_null();
     e->slots[k].result.error = jv_null();
+    e->slots[k].result.marks = jv_invalid();
+    e->slots[k].before = jv_invalid();
   }
 
   e->worker = thread_start(worker_main, e);
@@ -109,6 +113,7 @@ void eval_free(eval* e) {
 
   for (i32 k = 0; k < 2; k++) {
     free(e->slots[k].query);
+    jv_free(e->slots[k].before);
     eval_result_free(&e->slots[k].result);
   }
 
@@ -135,9 +140,17 @@ void eval_set_args(eval* e, jv named) {
   mutex_unlock(e->lock);
 }
 
-u64 eval_submit(eval* e, const char* query, usz cap) { return submit(e, QUERY, query, cap); }
+u64 eval_submit(eval* e, const char* query, usz cap) {
+  return submit(e, QUERY, query, cap, jv_invalid());
+}
 
-u64 eval_probe(eval* e, const char* query, usz cap) { return submit(e, PROBE, query, cap); }
+u64 eval_compare(eval* e, const char* query, usz cap, jv before) {
+  return submit(e, QUERY, query, cap, before);
+}
+
+u64 eval_probe(eval* e, const char* query, usz cap) {
+  return submit(e, PROBE, query, cap, jv_invalid());
+}
 
 b8 eval_take(eval* e, eval_result* out) { return take(e, QUERY, out); }
 b8 eval_take_probe(eval* e, eval_result* out) { return take(e, PROBE, out); }
@@ -147,12 +160,14 @@ b8 eval_wait_probe(eval* e, u64 id, i64 timeout_ms) { return wait_for(e, PROBE, 
 void eval_result_free(eval_result* r) {
   jv_free(r->outputs);
   jv_free(r->error);
+  jv_free(r->marks);
   r->outputs = jv_null();
   r->error = jv_null();
+  r->marks = jv_invalid();
 }
 
 /* a query stops a running probe, which runs again after it. */
-static u64 submit(eval* e, i32 kind, const char* query, usz cap) {
+static u64 submit(eval* e, i32 kind, const char* query, usz cap, jv before) {
   usz n = strlen(query);
   char* copy = malloc(n + 1);
   slot* sl = &e->slots[kind];
@@ -165,6 +180,8 @@ static u64 submit(eval* e, i32 kind, const char* query, usz cap) {
   free(sl->query);
   sl->query = copy;
   sl->cap = cap;
+  jv_free(sl->before);
+  sl->before = before;
   id = ++sl->submitted;
   atomic_set(&sl->cancel, 1);
   if (kind == QUERY) atomic_set(&e->slots[PROBE].cancel, 1);
@@ -185,6 +202,7 @@ static b8 take(eval* e, i32 kind, eval_result* out) {
     sl->ready = 0;
     sl->result.outputs = jv_null();
     sl->result.error = jv_null();
+    sl->result.marks = jv_invalid();
   }
 
   mutex_unlock(e->lock);
@@ -223,7 +241,10 @@ static void worker_main(void* arg) {
       condvar_wait(e->changed, e->lock, -1);
 
     if (e->quit) {
-      if (kind >= 0) free(j.query);
+      if (kind >= 0) {
+        free(j.query);
+        jv_free(j.before);
+      }
 
       mutex_unlock(e->lock);
       return;
@@ -261,6 +282,7 @@ static void worker_main(void* arg) {
 
     mutex_unlock(e->lock);
     free(j.query);
+    jv_free(j.before);
   }
 }
 
@@ -277,6 +299,7 @@ static i32 next_job(eval* e, job* j) {
     if (!j->query) abort();
 
     j->cap = sl->cap;
+    j->before = jv_copy(sl->before);
     j->probe = kind == PROBE;
     j->cancel = &sl->cancel;
     return kind;
@@ -304,6 +327,8 @@ static b8 run(eval* e, const job* j, eval_result* out) {
   out->error = jv_null();
   out->error_at = -1;
   out->error_len = 0;
+  out->marks = jv_invalid();
+  memset(&out->counts, 0, sizeof(out->counts));
 
   jq_set_error_cb(jq, collect_error, &compile_error);
   if (j->probe) jq_set_debug_cb(jq, collect_hit, &hits);
@@ -364,6 +389,11 @@ static b8 run(eval* e, const job* j, eval_result* out) {
     out->outputs = hits.hits;
   } else
     jv_free(hits.hits);
+
+  if (!cancelled && !out->compile_failed && jv_is_valid(j->before)) {
+    out->marks = diff_outputs(j->before, out->outputs, &out->counts, j->cancel);
+    cancelled = !jv_is_valid(out->marks);
+  }
 
   jv_free(compile_error.msg);
   jq_teardown(&jq);

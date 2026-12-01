@@ -41,6 +41,7 @@
 #define DETAIL_ROWS 4 /* most rows the whole of a cut string takes under the tree */
 #define MIN_TREE    3 /* rows the tree keeps, the detail gives way below */
 #define H_LINE      "\xe2\x94\x80"
+#define MINUS       "\xe2\x88\x92"
 
 struct app {
   char* path;         /* the file read, owned, - for stdin */
@@ -53,6 +54,7 @@ struct app {
   b8 slurp;
   usz cap;
   i64 watch_ms;
+  b8 diff;         /* marks what changed at each reload */
   i64 poll_at;     /* next look at the file, 0 before the first tick */
   file_stamp stamp;
   b8 missing;      /* the watched file is gone, the last data stays */
@@ -98,6 +100,7 @@ struct app {
   u64 pending;    /* submitted id awaiting its result */
   char* asked;    /* the text submitted last */
   char* failed;   /* the text that failed to compile, NULL for none */
+  char* shown;    /* the text the outputs come from, NULL before any */
   i32 error_at;   /* and the bytes of it the error covers */
   i32 error_len;
 
@@ -105,6 +108,8 @@ struct app {
   b8 stale;       /* outputs are from an older query */
   b8 capped;
   jv outputs;
+  b8 marked;      /* the outputs were compared with the ones before */
+  diff_counts counts;
   jv error;
   jv load_error;
   jv store_error;
@@ -150,7 +155,8 @@ static void accept(app* a, i64 now);
 static b8 take_probe(app* a);
 static void filter(app* a);
 static b8 edit(editor* e, u32 key);
-static void submit(app* a);
+static void submit(app* a, jv before);
+static void rerun(app* a);
 static b8 apply(app* a);
 static b8 failed(const app* a);
 static void render_query(app* a, grid* g);
@@ -205,6 +211,7 @@ app* app_new(const app_opts* opts, char* err, usz errlen) {
   a->slurp = opts->slurp;
   a->cap = opts->cap ? opts->cap : DEFAULT_CAP;
   a->watch_ms = opts->watch_ms;
+  a->diff = opts->diff;
   a->stamp = stamp;
   a->outputs = jv_array();
   a->error = jv_null();
@@ -224,7 +231,7 @@ app* app_new(const app_opts* opts, char* err, usz errlen) {
 
   editor_set(&a->query, q);
 
-  submit(a);
+  submit(a, jv_invalid());
   return a;
 }
 
@@ -251,6 +258,7 @@ void app_free(app* a) {
   free(a->path);
   free(a->asked);
   free(a->failed);
+  free(a->shown);
   free(a->tried);
   free(a);
 }
@@ -267,7 +275,7 @@ b8 app_feed(app* a, app_event ev) {
       key(a, ev);
       break;
     case EV_TICK:
-      if (a->edited && ev.now_ms >= a->submit_at) submit(a);
+      if (a->edited && ev.now_ms >= a->submit_at) submit(a, jv_invalid());
       changed = a->watch_ms && poll(a, ev.now_ms);
       changed = rescan(a, ev.now_ms) || changed;
       break;
@@ -284,7 +292,7 @@ b8 app_feed(app* a, app_event ev) {
 }
 
 b8 app_settle(app* a, i64 timeout_ms) {
-  if (a->edited) submit(a);
+  if (a->edited) submit(a, jv_invalid());
   if (a->pending && eval_wait(a->ev, a->pending, timeout_ms)) apply(a);
 
   for (i32 tries = 0; tries < 2 && a->probing; tries++)
@@ -633,7 +641,7 @@ static void pipe_path(app* a) {
   editor_set(&a->query, text);
   free(text);
   free(path);
-  submit(a);
+  submit(a, jv_invalid());
 }
 
 /* hands the len bytes of s to the front-end for the clipboard, and says
@@ -732,7 +740,7 @@ static void sidebar_enter(app* a) {
   store_failed(a, NULL);
   editor_set(&a->query, text);
   set_loaded(a, name, text);
-  submit(a);
+  submit(a, jv_invalid());
 }
 
 /* writes the box over the loaded saved query, or asks for a name. */
@@ -759,7 +767,7 @@ static void new_query(app* a) {
   set_loaded(a, NULL, NULL);
   store_failed(a, NULL);
   a->focus = FOCUS_QUERY;
-  submit(a);
+  submit(a, jv_invalid());
 }
 
 /* saves the box under name and loads it from there. false on a write
@@ -876,7 +884,7 @@ static b8 rescan(app* a, i64 now) {
   if (!modified(a)) {
     close_completion(a);
     editor_set(&a->query, text);
-    submit(a);
+    submit(a, jv_invalid());
   }
 
   set_loaded(a, a->loaded, text);
@@ -1008,7 +1016,7 @@ static b8 load(app* a, char* next, b8 grace) {
 
   a->loaded_ms = a->wall_ms;
   hand_inputs(a, loaded.inputs);
-  submit(a);
+  rerun(a);
   return 1;
 }
 
@@ -1222,8 +1230,9 @@ static b8 edit(editor* e, u32 key) {
   return 1;
 }
 
-/* an empty box runs as ".", which jq refuses to take as nothing. */
-static void submit(app* a) {
+/* an empty box runs as ".", which jq refuses to take as nothing. the
+ * outputs are marked against before, handed over, unless it is invalid. */
+static void submit(app* a, jv before) {
   const char* q = a->query.text ? a->query.text : "";
 
   free(a->asked);
@@ -1231,7 +1240,16 @@ static void submit(app* a) {
   if (!a->asked) abort();
 
   a->edited = 0;
-  a->pending = eval_submit(a->ev, q[strspn(q, " \t\r\n")] ? q : ".", a->cap);
+  a->pending = eval_compare(a->ev, q[strspn(q, " \t\r\n")] ? q : ".", a->cap, before);
+}
+
+/* submits the query over new inputs, marking its outputs against the ones
+ * shown when they come from the same text. */
+static void rerun(app* a) {
+  const char* q = a->query.text ? a->query.text : "";
+  b8 same = a->diff && a->shown && strcmp(q, a->shown) == 0;
+
+  submit(a, same ? jv_copy(a->outputs) : jv_invalid());
 }
 
 static b8 apply(app* a) {
@@ -1256,12 +1274,19 @@ static b8 apply(app* a) {
     a->error_at = r.error_at;
     a->error_len = r.error_len;
     jv_free(r.outputs);
+    jv_free(r.marks);
     return 1;
   }
 
   free(a->failed);
   a->failed = NULL;
   a->stale = 0;
+  free(a->shown);
+  a->shown = a->asked;
+  a->asked = NULL;
+  a->marked = jv_is_valid(r.marks);
+  a->counts = r.counts;
+  jv_free(r.marks);
   a->capped = r.capped;
   a->elapsed_us = r.elapsed_us;
   jv_free(a->outputs);
@@ -1450,6 +1475,21 @@ static void render_status(app* a, grid* g) {
   i32 total = pattern ? found_text(a, found, sizeof(found)) : 0;
   i32 search_x = end - (pattern ? search_width(pattern, found) : 0);
   end = search_x;
+
+  char changes[64] = "";
+  if (a->marked) {
+    snprintf(
+      changes,
+      sizeof(changes),
+      " +%d ~%d " MINUS "%d ",
+      a->counts.added,
+      a->counts.changed,
+      a->counts.removed
+    );
+  }
+
+  i32 changes_x = end - utf8_columns(changes, strlen(changes));
+  end = changes_x;
   if (end < x) end = x;
 
   b8 erred = jv_get_kind(err) == JV_KIND_STRING;
@@ -1481,6 +1521,7 @@ static void render_status(app* a, grid* g) {
 
   grid_put_fit(g, x + 1, y, right - 1, mid, mid_len, mid_style);
   segment(g, right, info, STYLE_STATUS);
+  segment(g, changes_x, changes, STYLE_STATUS);
   x = search_x;
   if (pattern) {
     u8 st = total ? STYLE_STATUS : STYLE_STATUS_ERROR;

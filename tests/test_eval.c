@@ -24,6 +24,7 @@ static void test_query_stops_probe(void);
 static void test_compile_messages(void);
 static void test_cap_keeps_inputs(void);
 static void test_error_places(void);
+static void test_compare_marks(void);
 
 static eval_result probe(eval* e, const char* q, usz cap) {
   complete_ctx c;
@@ -227,6 +228,33 @@ static void test_error_places(void) {
   eval_free(e);
 }
 
+static void test_compare_marks(void) {
+  eval* e = eval_new();
+  eval_result r = { 0 };
+
+  eval_set_inputs(e, JV_ARRAY(jv_parse("{\"a\": 1, \"b\": [1]}")));
+
+  u64 id = eval_compare(e, ".", 100, JV_ARRAY(jv_parse("{\"a\": 2, \"b\": [1], \"c\": 0}")));
+  CHECK(eval_wait(e, id, WAIT_MS) && eval_take(e, &r));
+  CHECK(jv_is_valid(r.marks));
+  ASSERT_EQ(r.counts.changed, 1);
+  ASSERT_EQ(r.counts.removed, 1);
+  ASSERT_EQ(r.counts.added, 0);
+  eval_result_free(&r);
+
+  id = eval_submit(e, ".", 100);
+  CHECK(eval_wait(e, id, WAIT_MS) && eval_take(e, &r));
+  CHECK(!jv_is_valid(r.marks));
+  eval_result_free(&r);
+
+  id = eval_compare(e, "{", 100, JV_ARRAY(jv_number(1)));
+  CHECK(eval_wait(e, id, WAIT_MS) && eval_take(e, &r));
+  CHECK(r.compile_failed);
+  CHECK(!jv_is_valid(r.marks));
+  eval_result_free(&r);
+  eval_free(e);
+}
+
 #define TESTS(f)                \
    f(test_probe_hits)           \
    f(test_probe_cap_stops)      \
@@ -236,7 +264,9 @@ static void test_error_places(void) {
    f(test_query_stops_probe)    \
    f(test_compile_messages)     \
    f(test_cap_keeps_inputs)     \
-   f(test_error_places)
+   f(test_error_places)         \
+   f(test_compare_marks)
+
 #define TEST_HELPER_MAIN
 
 /* curufmt skip translation-unit-order */

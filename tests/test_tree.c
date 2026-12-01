@@ -80,6 +80,8 @@ static void test_query_subtree(void);
 static void test_time_unit(void);
 static void test_separator_setting(void);
 static void test_prefix_setting(void);
+static void reload_file(app* a, const char* path, const char* text);
+static void test_diff_counts(void);
 static void test_search(void);
 static void test_search_reveals(void);
 static void test_search_values(void);
@@ -701,6 +703,58 @@ static void test_prefix_setting(void) {
   type(a, "km");
   ASSERT_STREQ(row(a, 2), "    f: 0.00025");
   app_free(a);
+}
+
+/* reloads the file at path, waiting for the rerun. */
+static void reload_file(app* a, const char* path, const char* text) {
+  app_event ev = { 0 };
+
+  write_file(path, text);
+  ev.kind = EV_FILE_CHANGED;
+  app_feed(a, ev);
+  CHECK(app_settle(a, SETTLE_MS));
+}
+
+static void test_diff_counts(void) {
+  const char* dir = getenv("TMPDIR");
+  char path[512];
+  app_opts o;
+
+  snprintf(path, sizeof(path), "%s/livejq-diff-%" PRId64 ".json", dir ? dir : "/tmp", clock_us());
+  write_file(path, "{\"a\":1,\"b\":[1,2],\"c\":0}");
+  memset(&o, 0, sizeof(o));
+  o.path = path;
+  o.args = jv_invalid();
+  o.diff = 1;
+
+  char err[256];
+  app* a = app_new(&o, err, sizeof(err));
+  if (!a) {
+    FAIL("app_new: %s", err);
+    return;
+  }
+
+  CHECK(app_settle(a, SETTLE_MS));
+  CHECK(!strstr(line(a, H - 2), "~"));
+
+  reload_file(a, path, "{\"a\":2,\"b\":[1,2,3]}");
+  CHECK(strstr(line(a, H - 2), " +1 ~1 \xe2\x88\x92" "1 ") != NULL);
+
+  press(a, '\t');
+  retype(a, ".a");
+  CHECK(!strstr(line(a, H - 2), "~"));
+  reload_file(a, path, "{\"a\":2,\"b\":[1,2,3]}");
+  CHECK(strstr(line(a, H - 2), " +0 ~0 \xe2\x88\x92" "0 ") != NULL);
+  app_free(a);
+
+  a = open_app(path, ".");
+  if (a) {
+    reload_file(a, path, "{\"a\":3}");
+    CHECK(!strstr(line(a, H - 2), "~"));
+    app_free(a);
+  }
+
+  remove(path);
 }
 
 static void test_watch_reloads(void) {
@@ -1620,6 +1674,7 @@ static void test_search_steps(void) {
    f(test_time_unit)                      \
    f(test_separator_setting)              \
    f(test_prefix_setting)                 \
+   f(test_diff_counts)                    \
    f(test_search)                         \
    f(test_search_reveals)                 \
    f(test_search_values)                  \

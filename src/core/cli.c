@@ -39,6 +39,8 @@ const char cli_usage[] =
   "  -R, --raw-input          read each line of the file as a string\n"
   "      --arg NAME VALUE     bind $NAME to the string VALUE\n"
   "      --argjson NAME JSON  bind $NAME to the JSON value\n"
+  "      --diff               mark what changed at each reload, with --watch or\n"
+  "                           --latest\n"
   "      --separator CHAR     group thousands in the sep view with CHAR, one of\n"
   "                           , . _ ' and a space (default: the locale's, else\n"
   "                           a space)\n"
@@ -97,6 +99,11 @@ cli_action cli_parse(i32 argc, char** argv, b8 piped, cli_opts* opts, char* err,
     return drop_args(opts, CLI_USAGE);
   }
 
+  if (opts->app.diff && !opts->app.watch_ms && !opts->app.latest) {
+    snprintf(err, errlen, "--diff needs --watch or --latest, which reload");
+    return drop_args(opts, CLI_USAGE);
+  }
+
   if (opts->app.latest && !opts->app.watch_ms) opts->app.watch_ms = DEFAULT_WATCH_MS;
   return CLI_RUN;
 }
@@ -115,6 +122,11 @@ static b8 option(i32 argc, char** argv, i32* i, cli_opts* opts, char* err, usz e
 
   if (is(s, "--raw-input", "-R")) {
     opts->app.raw = 1;
+    return 1;
+  }
+
+  if (strcmp(s, "--diff") == 0) {
+    opts->app.diff = 1;
     return 1;
   }
 
