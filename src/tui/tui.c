@@ -201,6 +201,7 @@ static void init_colors(void) {
       { STYLE_MATCH, 235, 214, COLOR_BLACK, COLOR_YELLOW, A_BOLD | A_REVERSE },
       { STYLE_ADDED, 114, -1, COLOR_GREEN, -1, A_BOLD },
       { STYLE_CHANGED, 179, -1, COLOR_YELLOW, -1, A_BOLD },
+      { STYLE_REMOVED, 167, -1, COLOR_RED, -1, A_BOLD },
   };
   const char* no_color = getenv("NO_COLOR");
   b8 rich;

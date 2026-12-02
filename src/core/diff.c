@@ -26,12 +26,13 @@ static jv compare(jv before, jv after, walk* w);
 static jv compare_array(jv before, jv after, walk* w);
 static jv compare_object(jv before, jv after, walk* w);
 static jv inside(jv in, jv gone, i32 from);
-static jv mark_of(mark_kind kind) { return JV_OBJECT(jv_string("k"), jv_number(kind)); }
 static jv index_key(i32 i);
 static jv field(jv mark, const char* name) { return jv_object_get(jv_copy(mark), jv_string(name)); }
 
+jv diff_mark(mark_kind kind) { return JV_OBJECT(jv_string("k"), jv_number(kind)); }
+
 jv diff_outputs(jv before, jv after, diff_counts* counts, const i32* cancel) {
-  walk w = { counts, cancel, 0, 0, mark_of(MARK_ADDED), mark_of(MARK_CHANGED) };
+  walk w = { counts, cancel, 0, 0, diff_mark(MARK_ADDED), diff_mark(MARK_CHANGED) };
 
   memset(counts, 0, sizeof(*counts));
 
@@ -64,7 +65,7 @@ jv diff_child(jv mark, jv key) {
 
     jv_free(from);
     jv_free(name);
-    if (added) return mark_of(MARK_ADDED);
+    if (added) return diff_mark(MARK_ADDED);
 
     name = index_key(i);
   }
@@ -173,7 +174,7 @@ static jv inside(jv in, jv gone, i32 from) {
     return jv_null();
   }
 
-  jv mark = mark_of(MARK_INSIDE);
+  jv mark = diff_mark(MARK_INSIDE);
   mark = jv_object_set(mark, jv_string("in"), in);
   mark = jv_object_set(mark, jv_string("gone"), gone);
   if (from >= 0) mark = jv_object_set(mark, jv_string("from"), jv_number(from));

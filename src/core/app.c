@@ -618,7 +618,7 @@ static void copy_path(app* a) {
 /* pipes the query into the cursor's path, or replaces a bare "." with it,
  * and runs it at once. */
 static void pipe_path(app* a) {
-  char* path = tree_jq_path(a->tree);
+  char* path = tree_ghost(a->tree) ? NULL : tree_jq_path(a->tree);
 
   if (!path || strcmp(path, ".") == 0) {
     free(path);

@@ -11,6 +11,7 @@ typedef enum {
   MARK_ADDED,
   MARK_CHANGED, /* a scalar with another value, or a value of another kind */
   MARK_INSIDE,  /* a container holding changes */
+  MARK_REMOVED, /* a value a reload took away, kept on screen; never in diff_outputs' marks */
 } mark_kind;
 
 typedef struct {
@@ -26,6 +27,8 @@ typedef struct {
  * are the same jv. Polls cancel now and then and gives back invalid when it
  * is set. Nothing is consumed. */
 jv diff_outputs(jv before, jv after, diff_counts* counts, const i32* cancel);
+/* A mark of kind, with no children's in. */
+jv diff_mark(mark_kind kind);
 /* The kind of a mark. mark is not consumed. */
 mark_kind diff_kind(jv mark);
 /* The mark of the child at key, an index or a member name, null for none.

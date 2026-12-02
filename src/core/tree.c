@@ -11,6 +11,7 @@
 #define MARK_CLOSED  "\xe2\x96\xb8 "
 #define GUTTER       "\xe2\x94\x83"
 #define HOLDS_CHANGE "\xe2\x97\x8f"
+#define MINUS        "\xe2\x88\x92"
 
 /* how far containers open when the path has no fold of its own. */
 typedef enum {
@@ -65,6 +66,7 @@ typedef struct {
   view_id view;
   u8 setting; /* of the view, see view_settings */
   u8 mark;    /* the mark_kind the last reload left */
+  b8 lost;    /* children the last reload took away hang under it as ghosts */
 } row;
 
 struct tree {
@@ -115,12 +117,17 @@ struct tree {
 };
 
 static void rebuild(tree* t);
+static void add_root(tree* t, jv value, i32 i, jv change);
 static void add_rows(tree* t, jv value, jv key, jv change, i32 parent, i32 depth);
+static void add_ghosts(tree* t, jv change, i32 parent, i32 depth);
+static jv child_change(jv change, jv key);
 static void match_cursor(tree* t, i32 r);
 static b8 is_open(tree* t, const row* w);
 static b8 expands(const tree* t, i32 depth);
 static jv members(const row* w);
 static b8 has_children(jv v);
+/* whether w folds: it has children, or ghosts of the ones it lost. */
+static b8 has_lines(const row* w) { return w->lost || has_children(members(w)); }
 static i32 count_rows(jv v, i32 levels, i32 budget);
 static expand_mode pick_mode(tree* t);
 static void set_subtree(tree* t, jv value, b8 open);
@@ -252,10 +259,10 @@ void tree_do(tree* t, tree_op op) {
       fold_or_leave(t);
       break;
     case TREE_UNFOLD:
-      if (has_children(members(&t->rows[t->cursor]))) fold_row(t, 1);
+      if (has_lines(&t->rows[t->cursor])) fold_row(t, 1);
       break;
     case TREE_TOGGLE:
-      if (has_children(members(&t->rows[t->cursor]))) fold_row(t, !t->rows[t->cursor].open);
+      if (has_lines(&t->rows[t->cursor])) fold_row(t, !t->rows[t->cursor].open);
       break;
     case TREE_FOLD_ALL:
     case TREE_UNFOLD_ALL:
@@ -297,7 +304,7 @@ void tree_separator(tree* t, char separator) { t->ctx.separator = separator; }
 void tree_view(tree* t, const view_id* ids, i32 n) {
   i32 at = -1;
 
-  if (t->nrows == 0) return;
+  if (t->nrows == 0 || tree_ghost(t)) return;
 
   for (i32 i = 0; i < n; i++)
     if (ids[i] == t->rows[t->cursor].view) at = i;
@@ -362,11 +369,13 @@ void tree_render(tree* t, grid* g, i32 x, i32 y, i32 max_x, i32 h, b8 dim, b8 fo
       grid_put(g, x - 1, y + i, max_x, GUTTER, 3, STYLE_GUTTER | flag);
     }
 
-    render_row(t, g, r, x, y + i, max_x, flag, dim);
+    render_row(t, g, r, x, y + i, max_x, flag, dim || t->rows[r].mark == MARK_REMOVED);
   }
 }
 
 b8 tree_cut(const tree* t) { return t->cut; }
+
+b8 tree_ghost(const tree* t) { return t->nrows > 0 && t->rows[t->cursor].mark == MARK_REMOVED; }
 
 jv tree_value(const tree* t) {
   if (t->nrows == 0) return jv_invalid();
@@ -480,29 +489,36 @@ static void rebuild(tree* t) {
   t->nrows = 0;
   t->best = 0;
   t->best_len = 0;
-  for (i32 i = 0; i < t->nroots; i++) {
-    sb_cut(&t->key, 0);
+  for (i32 i = 0; i < t->nroots; i++)
+    add_root(t, jv_array_get(jv_copy(t->roots), i), i, diff_child(t->marks, jv_number(i)));
 
-    char num[24];
-    snprintf(num, sizeof(num), "#%d", i);
-    sb_add(&t->key, num, strlen(num));
-    add_rows(
-      t,
-      jv_array_get(jv_copy(t->roots), i),
-      jv_number(i),
-      diff_child(t->marks, jv_number(i)),
-      -1, 0
-    );
+  jv gone = diff_gone(t->marks);
+  jv_array_foreach(gone, i, pair) {
+    jv at = jv_array_get(jv_copy(pair), 0);
+
+    add_root(t, jv_array_get(pair, 1), (i32)jv_number_value(at), diff_mark(MARK_REMOVED));
   }
 
+  jv_free(gone);
   t->cursor = t->best;
 }
 
+/* output i, or the one gone from there, with change consumed. */
+static void add_root(tree* t, jv value, i32 i, jv change) {
+  sb_cut(&t->key, 0);
+
+  char num[24];
+  snprintf(num, sizeof(num), "#%d", i);
+  sb_add(&t->key, num, strlen(num));
+  add_rows(t, value, jv_number(i), change, -1, 0);
+}
+
 /* change, consumed, is what the last reload left on the value; a tree a view
- * derives has none. */
+ * derives has none, and a value it took away is a ghost, with no view. */
 static void add_rows(tree* t, jv value, jv key, jv change, i32 parent, i32 depth) {
   usz mark = t->key.len;
   i32 r = t->nrows;
+  mark_kind kind = diff_kind(change);
 
   if (depth > 0) key_segment(&t->key, key, depth);
 
@@ -519,7 +535,13 @@ static void add_rows(tree* t, jv value, jv key, jv change, i32 parent, i32 depth
   t->rows[r].depth = depth;
   t->rows[r].view = shown->key ? shown->view : implied_view(t, parent, key);
   t->rows[r].setting = shown->setting;
-  t->rows[r].mark = (u8)diff_kind(change);
+  t->rows[r].mark = (u8)kind;
+  t->rows[r].lost = jv_array_length(diff_gone(change)) > 0;
+  if (kind == MARK_REMOVED) {
+    t->rows[r].view = VIEW_DEFAULT;
+    t->rows[r].setting = 0;
+  }
+
   t->rows[r].derived = view_tree(value, t->rows[r].view);
   t->rows[r].open = is_open(t, &t->rows[r]);
   t->nrows++;
@@ -532,17 +554,44 @@ static void add_rows(tree* t, jv value, jv key, jv change, i32 parent, i32 depth
   }
 
   if (t->rows[r].open && jv_get_kind(items) == JV_KIND_ARRAY) {
-    jv_array_foreach(
-      items,
-      i,
-      item
-    ) add_rows(t, item, jv_number(i), diff_child(change, jv_number(i)), r, depth + 1);
+    jv_array_foreach(items, i, item) {
+      jv k = jv_number(i);
+
+      add_rows(t, item, k, child_change(change, k), r, depth + 1);
+    }
   } else if (t->rows[r].open) {
-    jv_object_foreach(items, k, item) add_rows(t, item, k, diff_child(change, k), r, depth + 1);
+    jv_object_foreach(items, k, item) add_rows(t, item, k, child_change(change, k), r, depth + 1);
   }
+
+  if (t->rows[r].open) add_ghosts(t, change, r, depth + 1);
 
   jv_free(change);
   sb_cut(&t->key, mark);
+}
+
+/* the children change lost, as ghosts under parent. */
+static void add_ghosts(tree* t, jv change, i32 parent, i32 depth) {
+  jv gone = diff_gone(change);
+
+  jv_array_foreach(gone, i, pair) {
+    add_rows(
+      t,
+      jv_array_get(jv_copy(pair), 1),
+      jv_array_get(jv_copy(pair), 0),
+      diff_mark(MARK_REMOVED),
+      parent, depth
+    );
+    jv_free(pair);
+  }
+
+  jv_free(gone);
+}
+
+/* the change of the child at key: a ghost's children are ghosts too. */
+static jv child_change(jv change, jv key) {
+  if (diff_kind(change) == MARK_REMOVED) return diff_mark(MARK_REMOVED);
+
+  return diff_child(change, key);
 }
 
 static void match_cursor(tree* t, i32 r) {
@@ -560,7 +609,7 @@ static void match_cursor(tree* t, i32 r) {
 /* whether row w, whose path is in t->key, shows its members: as folded
  * there, else open when its view just made them or the mode says so. */
 static b8 is_open(tree* t, const row* w) {
-  if (!has_children(members(w))) return 0;
+  if (!has_lines(w)) return 0;
 
   fold f = node_find(t, t->key.s)->fold;
   if (f != FOLD_NONE) return f == FOLD_OPEN;
@@ -725,6 +774,8 @@ static void cycle_view(tree* t, i32 step) {
   i32 n = views_of(t->rows[t->cursor].value, ids, VIEW_COUNT);
   i32 at = 0;
 
+  if (tree_ghost(t)) return;
+
   for (i32 i = 0; i < n; i++)
     if (ids[i] == t->rows[t->cursor].view) at = i;
 
@@ -781,8 +832,10 @@ static void set_view(tree* t, view_id id, u8 setting) {
 static void spread_view(tree* t) {
   view_id id = t->rows[t->cursor].view;
   u8 setting = t->rows[t->cursor].setting;
-  strbuf other = { 0 };
 
+  if (tree_ghost(t)) return;
+
+  strbuf other = { 0 };
   row_key(t, t->cursor);
   pattern_of(t->key.s, &t->pattern);
   for (usz i = 0; i < t->nodes_cap; i++) {
@@ -1202,13 +1255,13 @@ static void render_row(tree* t, grid* g, i32 r, i32 x, i32 y, i32 max_x, u8 flag
   jv text;
   b8 marks = t->search && !dim && !derived_row(t, r);
   u8 changed = 0;
-  const char* sign = dim ? NULL : change_sign(w, &changed);
+  const char* sign = dim && w->mark != MARK_REMOVED ? NULL : change_sign(w, &changed);
 
   if (sign) grid_put(g, x - 2, y, max_x, sign, strlen(sign), changed);
-  if (w->mark == MARK_INSIDE) changed = 0;
+  if (w->mark == MARK_INSIDE || w->mark == MARK_REMOVED) changed = 0;
 
   x += w->depth * 2;
-  if (has_children(items)) grid_put(g, x, y, max_x, w->open ? MARK_OPEN : MARK_CLOSED, 4, punct);
+  if (has_lines(w)) grid_put(g, x, y, max_x, w->open ? MARK_OPEN : MARK_CLOSED, 4, punct);
 
   x += 2;
   if (w->parent < 0 && t->nroots > 1) {
@@ -1306,6 +1359,9 @@ static const char* change_sign(const row* w, u8* style) {
     case MARK_INSIDE:
       *style = STYLE_CHANGED;
       return w->open ? NULL : HOLDS_CHANGE;
+    case MARK_REMOVED:
+      *style = STYLE_REMOVED;
+      return MINUS;
     default: return NULL;
   }
 }

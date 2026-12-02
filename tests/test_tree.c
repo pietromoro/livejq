@@ -85,6 +85,7 @@ static app* open_diffed(const char* path);
 static void test_diff_counts(void);
 static u32 sign_at(app* a, i32 n);
 static void test_diff_marks(void);
+static void test_diff_ghosts(void);
 static void test_search(void);
 static void test_search_reveals(void);
 static void test_search_values(void);
@@ -813,6 +814,57 @@ static void test_diff_marks(void) {
     app_free(a);
   }
 
+  remove(path);
+}
+
+static void test_diff_ghosts(void) {
+  const char* dir = getenv("TMPDIR");
+  char path[512];
+
+  snprintf(path, sizeof(path), "%s/livejq-ghosts-%" PRId64 ".json", dir ? dir : "/tmp", clock_us());
+  write_file(path, "{\"a\":1,\"gone\":{\"x\":[1,2]},\"b\":[1,2,3]}");
+
+  app* a = open_diffed(path);
+  if (!a) return;
+
+  reload_file(a, path, "{\"a\":1,\"b\":[1]}");
+  ASSERT_STREQ(row(a, 2), "  " OPEN "b: [1]");
+  ASSERT_STREQ(row(a, 3), "      0: 1");
+  ASSERT_STREQ(row(a, 4), "      1: 2");
+  ASSERT_EQ(sign_at(a, 4), 0x2212);
+  ASSERT_EQ(style_at(a, 9, 4), STYLE_DIM);
+  ASSERT_STREQ(row(a, 5), "      2: 3");
+  ASSERT_STREQ(row(a, 6), "  " OPEN "gone: {1}");
+  ASSERT_EQ(sign_at(a, 6), 0x2212);
+  ASSERT_STREQ(row(a, 7), "    " OPEN "x: [2]");
+  ASSERT_EQ(sign_at(a, 7), 0x2212);
+  ASSERT_STREQ(row(a, 9), "        1: 2");
+
+  press(a, '\t');
+  type(a, "jjjjjj");
+  press(a, 'y');
+  CHECK(copied(a, "{\n  \"x\": [\n    1,\n    2\n  ]\n}"));
+  press(a, 'h');
+  ASSERT_STREQ(row(a, 6), "  " CLOSED "gone: {1}");
+  ASSERT_STREQ(row(a, 7), "");
+
+  type(a, "kkx");
+  ASSERT_STREQ(row(a, 4), "      1: 2");
+  type(a, "va,p");
+  ASSERT_STREQ(row(a, 4), "      1: 2");
+  ASSERT_STREQ(query(a), ".");
+
+  press(a, '/');
+  type(a, "2");
+  press(a, APP_KEY_ENTER);
+  CHECK(strstr(line(a, H - 2), "no match") != NULL);
+
+  press(a, 0x1b);
+  reload_file(a, path, "{\"a\":1,\"b\":[]}");
+  ASSERT_STREQ(row(a, 2), "  " OPEN "b: []");
+  ASSERT_STREQ(row(a, 3), "      0: 1");
+  ASSERT_EQ(sign_at(a, 3), 0x2212);
+  app_free(a);
   remove(path);
 }
 
@@ -1743,6 +1795,7 @@ static void test_search_steps(void) {
    f(test_prefix_setting)                 \
    f(test_diff_counts)                    \
    f(test_diff_marks)                     \
+   f(test_diff_ghosts)                    \
    f(test_search)                         \
    f(test_search_reveals)                 \
    f(test_search_values)                  \

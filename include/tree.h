@@ -57,6 +57,9 @@ b8 tree_click(tree* t, i32 x, i32 n, b8 again);
 void tree_render(tree* t, grid* g, i32 x, i32 y, i32 max_x, i32 h, b8 dim, b8 focused);
 /* Whether the last render cut the cursor's string short. */
 b8 tree_cut(const tree* t);
+/* Whether the cursor is on a value the last reload took away, kept as a
+ * ghost: it moves, folds and copies, and takes no view. */
+b8 tree_ghost(const tree* t);
 /* The cursor's value, invalid when there are no lines. */
 jv tree_value(const tree* t);
 /* The cursor's path as jq writes it, "" when there are no lines. */
