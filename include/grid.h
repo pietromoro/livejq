@@ -39,6 +39,8 @@ typedef enum {
   STYLE_FORMAT,
   STYLE_COMMENT,
   STYLE_MATCH,     /* text the tree's search found */
+  STYLE_ADDED,     /* a value a reload brought, and its mark */
+  STYLE_CHANGED,   /* a value a reload changed, and its mark */
   STYLE_COUNT,
   STYLE_SELECTED = 0x80,      /* or'ed onto a style on the cursor's line */
   STYLE_SELECTED_IDLE = 0x40, /* the same, while the tree has no focus */

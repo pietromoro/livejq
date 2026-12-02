@@ -3,12 +3,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "diff.h"
 #include "tree.h"
 
 #define EXPAND_LIMIT 1000
 #define MARK_OPEN    "\xe2\x96\xbe "
 #define MARK_CLOSED  "\xe2\x96\xb8 "
 #define GUTTER       "\xe2\x94\x83"
+#define HOLDS_CHANGE "\xe2\x97\x8f"
 
 /* how far containers open when the path has no fold of its own. */
 typedef enum {
@@ -62,10 +64,12 @@ typedef struct {
   b8 open;
   view_id view;
   u8 setting; /* of the view, see view_settings */
+  u8 mark;    /* the mark_kind the last reload left */
 } row;
 
 struct tree {
   jv roots;
+  jv marks; /* of the roots against the outputs before them, null for none */
   i32 nroots;
   expand_mode mode;
 
@@ -111,7 +115,7 @@ struct tree {
 };
 
 static void rebuild(tree* t);
-static void add_rows(tree* t, jv value, jv key, i32 parent, i32 depth);
+static void add_rows(tree* t, jv value, jv key, jv change, i32 parent, i32 depth);
 static void match_cursor(tree* t, i32 r);
 static b8 is_open(tree* t, const row* w);
 static b8 expands(const tree* t, i32 depth);
@@ -156,6 +160,7 @@ static void close_reveals(tree* t);
 static char* dup(const char* s);
 static void render_row(tree* t, grid* g, i32 r, i32 x, i32 y, i32 max_x, u8 flag, b8 dim);
 static jv shown_text(jv v, i32 room, b8* cut);
+static const char* change_sign(const row* w, u8* style);
 static void mark_matches(tree* t, grid* g, i32 x, i32 y, i32 end, const char* s, usz len, u8 flag);
 static b8 derived_row(tree* t, i32 r);
 static void path_display(tree* t, i32 r, b8 label, strbuf* b);
@@ -171,6 +176,7 @@ tree* tree_new(void) {
   if (!t) abort();
 
   t->roots = jv_array();
+  t->marks = jv_null();
   t->page = 1;
   t->epoch = 1;
   return t;
@@ -188,6 +194,7 @@ void tree_free(tree* t) {
   for (usz i = 0; i < t->nodes_cap; i++) free(t->nodes[i].key);
 
   jv_free(t->roots);
+  jv_free(t->marks);
   free(t->rows);
   free(t->nodes);
   free(t->cursor_key);
@@ -202,10 +209,12 @@ void tree_free(tree* t) {
   free(t);
 }
 
-void tree_set(tree* t, jv outputs) {
+void tree_set(tree* t, jv outputs, jv marks) {
   remember_cursor(t);
   jv_free(t->roots);
+  jv_free(t->marks);
   t->roots = outputs;
+  t->marks = jv_is_valid(marks) ? marks : jv_null();
   t->nroots = jv_array_length(jv_copy(outputs));
   t->epoch++;
   t->mode = pick_mode(t);
@@ -477,13 +486,21 @@ static void rebuild(tree* t) {
     char num[24];
     snprintf(num, sizeof(num), "#%d", i);
     sb_add(&t->key, num, strlen(num));
-    add_rows(t, jv_array_get(jv_copy(t->roots), i), jv_number(i), -1, 0);
+    add_rows(
+      t,
+      jv_array_get(jv_copy(t->roots), i),
+      jv_number(i),
+      diff_child(t->marks, jv_number(i)),
+      -1, 0
+    );
   }
 
   t->cursor = t->best;
 }
 
-static void add_rows(tree* t, jv value, jv key, i32 parent, i32 depth) {
+/* change, consumed, is what the last reload left on the value; a tree a view
+ * derives has none. */
+static void add_rows(tree* t, jv value, jv key, jv change, i32 parent, i32 depth) {
   usz mark = t->key.len;
   i32 r = t->nrows;
 
@@ -502,18 +519,29 @@ static void add_rows(tree* t, jv value, jv key, i32 parent, i32 depth) {
   t->rows[r].depth = depth;
   t->rows[r].view = shown->key ? shown->view : implied_view(t, parent, key);
   t->rows[r].setting = shown->setting;
+  t->rows[r].mark = (u8)diff_kind(change);
   t->rows[r].derived = view_tree(value, t->rows[r].view);
   t->rows[r].open = is_open(t, &t->rows[r]);
   t->nrows++;
   match_cursor(t, r);
 
   jv items = members(&t->rows[r]);
-  if (t->rows[r].open && jv_get_kind(items) == JV_KIND_ARRAY) {
-    jv_array_foreach(items, i, item) add_rows(t, item, jv_number(i), r, depth + 1);
-  } else if (t->rows[r].open) {
-    jv_object_foreach(items, k, item) add_rows(t, item, k, r, depth + 1);
+  if (jv_is_valid(t->rows[r].derived)) {
+    jv_free(change);
+    change = jv_null();
   }
 
+  if (t->rows[r].open && jv_get_kind(items) == JV_KIND_ARRAY) {
+    jv_array_foreach(
+      items,
+      i,
+      item
+    ) add_rows(t, item, jv_number(i), diff_child(change, jv_number(i)), r, depth + 1);
+  } else if (t->rows[r].open) {
+    jv_object_foreach(items, k, item) add_rows(t, item, k, diff_child(change, k), r, depth + 1);
+  }
+
+  jv_free(change);
   sb_cut(&t->key, mark);
 }
 
@@ -1173,6 +1201,11 @@ static void render_row(tree* t, grid* g, i32 r, i32 x, i32 y, i32 max_x, u8 flag
   i32 tag_w;
   jv text;
   b8 marks = t->search && !dim && !derived_row(t, r);
+  u8 changed = 0;
+  const char* sign = dim ? NULL : change_sign(w, &changed);
+
+  if (sign) grid_put(g, x - 2, y, max_x, sign, strlen(sign), changed);
+  if (w->mark == MARK_INSIDE) changed = 0;
 
   x += w->depth * 2;
   if (has_children(items)) grid_put(g, x, y, max_x, w->open ? MARK_OPEN : MARK_CLOSED, 4, punct);
@@ -1200,7 +1233,7 @@ static void render_row(tree* t, grid* g, i32 r, i32 x, i32 y, i32 max_x, u8 flag
     if (kind == JV_KIND_ARRAY) snprintf(buf, sizeof(buf), n ? "[%d]" : "[]", n);
     else snprintf(buf, sizeof(buf), n ? "{%d}" : "{}", n);
 
-    x = grid_put_fit(g, x, y, max_x, buf, strlen(buf), punct);
+    x = grid_put_fit(g, x, y, max_x, buf, strlen(buf), changed ? changed | flag : punct);
     if (jv_is_valid(w->derived)) {
       grid_put(
         g, x + 2, y, max_x,
@@ -1230,6 +1263,7 @@ static void render_row(tree* t, grid* g, i32 r, i32 x, i32 y, i32 max_x, u8 flag
 
   tag_w = tag[0] ? utf8_columns(tag, strlen(tag)) + 2 : 0;
 
+  u8 value_style = changed ? changed : kind_style(w->value);
   i32 at = x;
   x = grid_put_fit(
     g,
@@ -1238,7 +1272,7 @@ static void render_row(tree* t, grid* g, i32 r, i32 x, i32 y, i32 max_x, u8 flag
     max_x - tag_w > x ? max_x - tag_w : max_x,
     jv_string_value(text),
     (usz)jv_string_length_bytes(jv_copy(text)),
-    (dim ? STYLE_DIM : kind_style(w->value)) | flag
+    (dim ? STYLE_DIM : value_style) | flag
   );
   if (r == t->cursor && !tag[0] && jv_get_kind(w->value) == JV_KIND_STRING) {
     usz len = (usz)jv_string_length_bytes(jv_copy(text));
@@ -1257,6 +1291,23 @@ static void render_row(tree* t, grid* g, i32 r, i32 x, i32 y, i32 max_x, u8 flag
 
   jv_free(text);
   if (tag_w) grid_put(g, x + 2, y, max_x, tag, strlen(tag), STYLE_EMPTY | flag);
+}
+
+/* the gutter's sign for what the last reload left on w, with its style in
+ * style: none for an open container, whose children show their own. */
+static const char* change_sign(const row* w, u8* style) {
+  switch ((mark_kind)w->mark) {
+    case MARK_ADDED:
+      *style = STYLE_ADDED;
+      return "+";
+    case MARK_CHANGED:
+      *style = STYLE_CHANGED;
+      return "~";
+    case MARK_INSIDE:
+      *style = STYLE_CHANGED;
+      return w->open ? NULL : HOLDS_CHANGE;
+    default: return NULL;
+  }
 }
 
 /* v as jq prints it; a string longer than room columns could show is

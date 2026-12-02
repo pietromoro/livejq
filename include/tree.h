@@ -33,7 +33,7 @@ tree* tree_new(void);
 void tree_free(tree* t);
 /* Replaces the roots with the array outputs, keeping folds, views and the
  * cursor by path. */
-void tree_set(tree* t, jv outputs);
+void tree_set(tree* t, jv outputs, jv marks);
 void tree_do(tree* t, tree_op op);
 /* The wall clock, in milliseconds since the epoch, for times shown
  * relative to now. */

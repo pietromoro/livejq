@@ -81,7 +81,10 @@ static void test_time_unit(void);
 static void test_separator_setting(void);
 static void test_prefix_setting(void);
 static void reload_file(app* a, const char* path, const char* text);
+static app* open_diffed(const char* path);
 static void test_diff_counts(void);
+static u32 sign_at(app* a, i32 n);
+static void test_diff_marks(void);
 static void test_search(void);
 static void test_search_reveals(void);
 static void test_search_values(void);
@@ -93,6 +96,23 @@ static void test_pipe_path(void);
 static grid* screen;
 
 static app* open_app(const char* path, const char* query) { return open_watched(path, query, 0); }
+
+/* the file at path with --diff, as a reload compares. */
+static app* open_diffed(const char* path) {
+  app_opts o;
+
+  memset(&o, 0, sizeof(o));
+  o.path = path;
+  o.args = jv_invalid();
+  o.diff = 1;
+
+  char err[256];
+  app* a = app_new(&o, err, sizeof(err));
+  if (!a) FAIL("app_new(%s): %s", path, err);
+  else CHECK(app_settle(a, SETTLE_MS));
+
+  return a;
+}
 
 static app* open_watched(const char* path, const char* query, i64 watch_ms) {
   app_opts o;
@@ -718,23 +738,13 @@ static void reload_file(app* a, const char* path, const char* text) {
 static void test_diff_counts(void) {
   const char* dir = getenv("TMPDIR");
   char path[512];
-  app_opts o;
 
   snprintf(path, sizeof(path), "%s/livejq-diff-%" PRId64 ".json", dir ? dir : "/tmp", clock_us());
   write_file(path, "{\"a\":1,\"b\":[1,2],\"c\":0}");
-  memset(&o, 0, sizeof(o));
-  o.path = path;
-  o.args = jv_invalid();
-  o.diff = 1;
 
-  char err[256];
-  app* a = app_new(&o, err, sizeof(err));
-  if (!a) {
-    FAIL("app_new: %s", err);
-    return;
-  }
+  app* a = open_diffed(path);
+  if (!a) return;
 
-  CHECK(app_settle(a, SETTLE_MS));
   CHECK(!strstr(line(a, H - 2), "~"));
 
   reload_file(a, path, "{\"a\":2,\"b\":[1,2,3]}");
@@ -751,6 +761,55 @@ static void test_diff_counts(void) {
   if (a) {
     reload_file(a, path, "{\"a\":3}");
     CHECK(!strstr(line(a, H - 2), "~"));
+    app_free(a);
+  }
+
+  remove(path);
+}
+
+/* the gutter's sign left of line n of the tree's view. */
+static u32 sign_at(app* a, i32 n) {
+  line(a, TOP + n);
+  return grid_at(screen, LEFT - 2, TOP + n).ch;
+}
+
+static void test_diff_marks(void) {
+  const char* dir = getenv("TMPDIR");
+  char path[512];
+
+  snprintf(path, sizeof(path), "%s/livejq-marks-%" PRId64 ".json", dir ? dir : "/tmp", clock_us());
+  write_file(path, "{\"a\":1,\"b\":[1,2],\"n\":{\"x\":1,\"y\":{\"z\":1}},\"c\":0}");
+
+  app* a = open_diffed(path);
+  if (!a) return;
+
+  reload_file(a, path, "{\"a\":2,\"b\":[1,2,3],\"n\":{\"x\":1,\"y\":{\"z\":2}},\"c\":0}");
+  ASSERT_STREQ(row(a, 1), "    a: 2");
+  ASSERT_EQ(sign_at(a, 0), ' ');
+  ASSERT_EQ(sign_at(a, 1), '~');
+  ASSERT_EQ(style_at(a, 7, 1), STYLE_CHANGED);
+  ASSERT_EQ(style_at(a, 4, 1), STYLE_KEY);
+  ASSERT_EQ(sign_at(a, 2), ' ');
+  ASSERT_EQ(sign_at(a, 4), ' ');
+  ASSERT_STREQ(row(a, 5), "      2: 3");
+  ASSERT_EQ(sign_at(a, 5), '+');
+  ASSERT_EQ(style_at(a, 9, 5), STYLE_ADDED);
+  ASSERT_EQ(sign_at(a, 7), ' ');
+  ASSERT_EQ(sign_at(a, 9), '~');
+  ASSERT_EQ(sign_at(a, 10), ' ');
+
+  press(a, '\t');
+  type(a, "jjjjjjjjh");
+  ASSERT_STREQ(row(a, 8), "    " CLOSED "y: {1}");
+  ASSERT_EQ(sign_at(a, 8), 0x25cf);
+  ASSERT_EQ(sign_at(a, 7), ' ');
+  app_free(a);
+
+  a = open_watched(path, ".", 0);
+  if (a) {
+    reload_file(a, path, "{\"a\":3}");
+    ASSERT_EQ(sign_at(a, 1), ' ');
+    ASSERT_EQ(style_at(a, 7, 1), STYLE_NUMBER);
     app_free(a);
   }
 
@@ -1580,7 +1639,11 @@ static void test_cut_needs_rows(void) {
   tree* t = tree_new();
   grid* g = grid_new(W, H);
 
-  tree_set(t, JV_ARRAY(jv_string("lorem ipsum dolor sit amet, consectetur adipiscing elit")));
+  tree_set(
+    t,
+    JV_ARRAY(jv_string("lorem ipsum dolor sit amet, consectetur adipiscing elit")),
+    jv_null()
+  );
   tree_render(t, g, LEFT, TOP, 20, 1, 0, 1);
   CHECK(tree_cut(t));
 
@@ -1601,7 +1664,11 @@ static void test_search_steps(void) {
   tree* both[] = { walk, jump };
 
   for (i32 k = 0; k < 2; k++) {
-    tree_set(both[k], JV_ARRAY(jv_parse(data), jv_string("aaa"), jv_parse("[{\"a\": 1}]")));
+    tree_set(
+      both[k],
+      JV_ARRAY(jv_parse(data), jv_string("aaa"), jv_parse("[{\"a\": 1}]")),
+      jv_null()
+    );
     for (i32 i = 0; i < 5; i++) tree_do(both[k], TREE_DOWN);
 
     tree_do(both[k], TREE_FOLD);
@@ -1675,6 +1742,7 @@ static void test_search_steps(void) {
    f(test_separator_setting)              \
    f(test_prefix_setting)                 \
    f(test_diff_counts)                    \
+   f(test_diff_marks)                     \
    f(test_search)                         \
    f(test_search_reveals)                 \
    f(test_search_values)                  \

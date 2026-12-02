@@ -1286,12 +1286,11 @@ static b8 apply(app* a) {
   a->asked = NULL;
   a->marked = jv_is_valid(r.marks);
   a->counts = r.counts;
-  jv_free(r.marks);
   a->capped = r.capped;
   a->elapsed_us = r.elapsed_us;
   jv_free(a->outputs);
   a->outputs = r.outputs;
-  tree_set(a->tree, jv_copy(a->outputs));
+  tree_set(a->tree, jv_copy(a->outputs), r.marks);
   return 1;
 }
 
